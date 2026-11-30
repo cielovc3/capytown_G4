@@ -111,7 +111,7 @@ class Params:
     w_giro: float = 0.35            # rad/s, velocidad de crucero del giro
     w_giro_lento: float = 0.15      # rad/s, en los ultimos `zona_lenta`
     zona_lenta: float = math.radians(15.0)
-    freno_giro: float = math.radians(1.4)  # frena antes: el robot sigue girando ~1.4 deg
+    freno_giro: float = math.radians(4.5)  # frena antes: con /odom (11 Hz) el robot sigue ~3-6 deg
     acel_giro: float = 0.4          # rad/s^2, rampa de subida y bajada
     t_max_giro: float = 20.0        # s, seguridad: si el giro no termina, FIN
 

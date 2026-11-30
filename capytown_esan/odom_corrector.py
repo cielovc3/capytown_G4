@@ -53,7 +53,7 @@ class OdomCorrector(Node):
         self.declare_parameter('usar_imu_giro', True)      # D7: rumbo del giroscopio al girar
         self.declare_parameter('imu_topic', '/imu')
         self.declare_parameter('umbral_giro', 0.05)        # [rad/s] desde aqui "esta girando"
-        self.declare_parameter('gyro_scale', 1.0)          # factor del giroscopio (27/11: ~1.0)
+        self.declare_parameter('gyro_scale', 1.013)        # el giroscopio marca ~1.3 % menos (25/11)
         self.declare_parameter('imu_timeout', 0.3)         # [s] IMU mas vieja => usar ruedas
 
         self._update_gains()
@@ -173,11 +173,12 @@ class OdomCorrector(Node):
 
             ds *= self.k_lin
             dth *= self.k_ang
-            # D7: si las ruedas dicen que esta girando y hay IMU reciente, el giro
-            # real lo da el giroscopio (las ruedas patinan en los giros).
+            # D7: si las ruedas O el giroscopio dicen que esta girando (incluye la inercia
+            # despues de frenar) y hay IMU reciente, el giro real lo da el giroscopio.
             dt = stamp - self.prev_stamp if self.prev_stamp is not None else 0.0
+            umbral = float(self.get_parameter('umbral_giro').value)
             if (self.get_parameter('usar_imu_giro').value and 0.0 < dt <= 0.5
-                    and abs(dth) / dt > float(self.get_parameter('umbral_giro').value)
+                    and max(abs(dth), abs(gyro_dth)) / dt > umbral
                     and self._imu_fresca()):
                 dth = gyro_dth * float(self.get_parameter('gyro_scale').value)
                 usar_imu = True
