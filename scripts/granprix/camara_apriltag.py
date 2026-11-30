@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Nodo camara_apriltag: mide la pose del carrito respecto al tag del dock.
 
-    python3 scripts/granprix/camara_apriltag.py --ros-args -p c_f:=0.08
+    python3 scripts/granprix/camara_apriltag.py --ros-args -p yaw_cam_deg:=0.0
 
 Publica (solo cuando ve un tag):
     /tag/dock   std_msgs/Float32MultiArray  [id, dx, dy, dth_deg, z_cam, t]
@@ -30,7 +30,7 @@ class CamaraApriltag(Node):
         super().__init__('camara_apriltag')
         p = self.declare_parameters('', [
             ('calib', 'config/camara.yaml'), ('camara', 0), ('tamano_mm', 60.0),
-            ('c_f', 0.08), ('z_dock', 0.28), ('fps', 15.0),
+            ('c_f', 0.12), ('z_dock', 0.28), ('fps', 15.0), ('yaw_cam_deg', 5.5),
             ('servo_s1', -42), ('servo_s2', -60),
         ])
         gp = lambda n: self.get_parameter(n).value
@@ -38,6 +38,7 @@ class CamaraApriltag(Node):
         self.det = crear_detector()
         self.lado = float(gp('tamano_mm')) / 1000.0
         self.c_f, self.z_dock = float(gp('c_f')), float(gp('z_dock'))
+        self.yaw_cam = float(gp('yaw_cam_deg'))
         self.cap = cv2.VideoCapture(int(gp('camara')), cv2.CAP_V4L2)
         self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.ancho)
         self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.alto)
@@ -52,7 +53,8 @@ class CamaraApriltag(Node):
         self.n, self.n_vistos = 0, 0
         self.create_timer(1.0 / float(gp('fps')), self.loop)
         self.create_timer(5.0, self.informe)
-        self.get_logger().info(f'camara_apriltag: tag {gp("tamano_mm")} mm, c_f={self.c_f} z_dock={self.z_dock}')
+        self.get_logger().info(f'camara_apriltag: tag {gp("tamano_mm")} mm, c_f={self.c_f} z_dock={self.z_dock} '
+                               f'yaw_cam={self.yaw_cam} deg, servos {gp("servo_s1")}/{gp("servo_s2")}')
 
     def loop(self):
         if self.n_servo < 10:        # repite la orden de los servos al arrancar (por si se pierde)
@@ -72,7 +74,7 @@ class CamaraApriltag(Node):
             return
         self.n_vistos += 1
         i, rvec, tvec, _ = min(medidas, key=lambda m: float(m[2].reshape(3)[2]))   # el tag mas cercano
-        dx, dy, dth, z = pose_en_dock(rvec, tvec, self.c_f, self.z_dock)
+        dx, dy, dth, z = pose_en_dock(rvec, tvec, self.c_f, self.z_dock, self.yaw_cam)
         now = self.get_clock().now()
         self.pub_dock.publish(Float32MultiArray(data=[float(i), dx, dy, dth, z, now.nanoseconds * 1e-9]))
         R, _ = cv2.Rodrigues(rvec)

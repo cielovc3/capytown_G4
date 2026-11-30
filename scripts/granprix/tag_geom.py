@@ -60,12 +60,17 @@ def detectar(gris, det, K, dist, lado):
     return out
 
 
-def pose_en_dock(rvec, tvec, c_f, z_dock):
-    """Pose del CENTRO del carrito en el marco del dock: (dx, dy, dth_deg, z_cam)."""
+def pose_en_dock(rvec, tvec, c_f, z_dock, yaw_cam_deg=0.0):
+    """Pose del CENTRO del carrito en el marco del dock: (dx, dy, dth_deg, z_cam).
+
+    yaw_cam_deg = cuanto mira la camara a la IZQUIERDA del eje del carrito (servo no
+    perfectamente centrado). Se mide una vez: carrito de frente al tag -> dth medido.
+    """
     R, _ = cv2.Rodrigues(rvec)
     p = -R.T @ tvec.reshape(3)          # camara en el marco del tag (x der, y arriba, z hacia el carrito)
     eje = R.T @ np.array([0.0, 0.0, 1.0])   # hacia donde mira la camara, en el marco del tag
-    th = math.atan2(-eje[0], -eje[2])   # 0 = mirando al tag de frente; + = girado a la izquierda
+    th_cam = math.atan2(-eje[0], -eje[2])   # rumbo de la CAMARA: 0 = de frente al tag; + = izquierda
+    th = th_cam - math.radians(yaw_cam_deg)  # rumbo del CARRITO
     # centro del carrito = camara - c_f en la direccion en que mira (en el plano del piso)
     cx = p[0] - c_f * math.sin(-th)     # componente x (derecha) del centro
     cz = p[2] + c_f * math.cos(th)      # distancia del centro al plano del tag
