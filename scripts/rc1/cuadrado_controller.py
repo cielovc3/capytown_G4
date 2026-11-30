@@ -60,6 +60,8 @@ class CuadradoController(Node):
             ("turn_w", d.turn_w), ("turn_scale", d.turn_scale),
             ("odom_timeout", 0.5), ("control_rate", 30.0), ("log_csv", ""),
             ("odom_topic", "/odom"),
+            ("giro_modo", d.giro_modo), ("w_giro", d.w_giro), ("w_giro_lento", d.w_giro_lento),
+            ("freno_giro_deg", math.degrees(d.freno_giro)),
         ])
         gp = lambda n: self.get_parameter(n).value
         self.p = Params(
@@ -70,7 +72,10 @@ class CuadradoController(Node):
             i_limit=float(gp("integral_limit")), max_w=float(gp("max_angular")),
             w0=float(gp("w0")), line_offset=float(gp("line_offset")),
             bias_w=float(gp("bias_w")), turn_w=float(gp("turn_w")),
-            turn_scale=float(gp("turn_scale")))
+            turn_scale=float(gp("turn_scale")),
+            giro_modo=gp("giro_modo"), w_giro=float(gp("w_giro")),
+            w_giro_lento=float(gp("w_giro_lento")),
+            freno_giro=math.radians(float(gp("freno_giro_deg"))))
         self.timeout = float(gp("odom_timeout"))
         rate = float(gp("control_rate"))
 
@@ -94,7 +99,8 @@ class CuadradoController(Node):
         self.timer = self.create_timer(1.0 / rate, self.control_loop)
         self.get_logger().info(
             f"cuadrado_controller listo: {self.p.experimento} ({self.p.controlador}) "
-            f"kp={self.p.kp} ki={self.p.ki} kd={self.p.kd}  v={self.p.v} m/s. Esperando /odom...")
+            f"kp={self.p.kp} ki={self.p.ki} kd={self.p.kd}  v={self.p.v} m/s | giro={self.p.giro_modo} "
+            f"w_giro={self.p.w_giro} freno={math.degrees(self.p.freno_giro):.1f} deg. Esperando /odom...")
     def on_odom(self, msg):
         """Llega una pose NUEVA: aqui (y solo aqui) se calcula el PID."""
         p = msg.pose.pose
@@ -135,7 +141,8 @@ class CuadradoController(Node):
             self.get_logger().info(
                 f"FIN. error de cierre = {info['closure'] * 100:.1f} cm, "
                 f"yaw acumulado = {math.degrees(info['yaw_total']):.1f} deg, "
-                f"tiempo = {self.runner.t:.1f} s")
+                f"tiempo = {self.runner.t:.1f} s"
+                + (f"  ABORTADO: {info['aborto']}" if info["aborto"] else ""))
 
     def control_loop(self):
         """Timer a 30 Hz: ya NO calcula. Solo vigila y republica el ultimo comando."""
