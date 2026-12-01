@@ -28,6 +28,26 @@ def norm(a):
     return math.atan2(math.sin(a), math.cos(a))
 
 
+D_TAG = 0.40     # m, del tag a la cruz del dock
+C_F = 0.12       # m, de la camara al centro del carrito
+
+
+def fusionar(dth_tag, z, x_cam, th_odom):
+    """Pose en el dock usando el rumbo de la odometria cuando el tag esta lejos.
+
+    Lejos (z > 0.9 m) el angulo del tag es ruidoso (tag chico, ambiguedad de IPPE: el
+    carrito "serpentea"), pero la DIRECCION al tag (x_cam, z) sigue siendo precisa.
+    Se mezcla: rumbo de la odometria lejos, rumbo del tag cerca (z < 0.5 m).
+    Devuelve (dx, dy, dth_deg) del centro del carrito en el marco del dock.
+    """
+    wt = clamp((0.9 - z) / 0.4, 0.0, 1.0)
+    th = math.radians(wt * dth_tag + (1.0 - wt) * th_odom)
+    r = math.hypot(x_cam, z)
+    a = th - math.atan2(x_cam, z)                 # direccion camara -> tag, en el marco del dock
+    cx, cy = D_TAG - r * math.cos(a), -r * math.sin(a)
+    return cx - C_F * math.cos(th), cy - C_F * math.sin(th), math.degrees(th)
+
+
 class Tramos:
     """ACOPLE -> GIRO -> RECTA -> ACOPLE (siguiente dock) ... -> FIN | FALLA."""
 
@@ -43,6 +63,7 @@ class Tramos:
         self.w_cmd = 0.0
         self.registro = []                           # resumen por dock
         self.yaw_ref = self.L = self.phi = None
+        self.yaw_eje = None          # direccion del eje del dock siguiente, en el marco de /odom
         self.x0 = self.y0 = None
         self.chk = None                              # (t, yaw) para detectar giro sin avance
 
@@ -53,7 +74,10 @@ class Tramos:
         """odom = (x, y, yaw) o None; medida = (id, dx, dy, dth_deg) nueva o None. Devuelve (v, w)."""
         tag = None
         if medida is not None and int(medida[0]) == self.dock:
-            tag = tuple(medida[1:])
+            tag = tuple(medida[1:4])
+            if self.yaw_eje is not None and odom is not None and len(medida) >= 6:
+                th_odom = math.degrees(norm(odom[2] - self.yaw_eje))
+                tag = fusionar(medida[3], medida[4], medida[5], th_odom)
 
         if self.estado == 'ACOPLE':
             v, w = self.acople.paso(t, tag)
@@ -116,6 +140,7 @@ class Tramos:
         self.phi = norm(math.atan2(ey, ex) - th)
         self.L = math.hypot(ex, ey)
         self.yaw_ref = norm(odom[2] + self.phi / self.ca)
+        self.yaw_eje = norm(odom[2] - th + math.pi / 2)   # el dock siguiente esta girado 90 deg a la izquierda
         self.registro[-1].update(phi=math.degrees(self.phi), L=self.L)
         self.dock = self.dock % 4 + 1
         self.restantes -= 1
@@ -154,7 +179,8 @@ def main():
         st['odom_t'] = time.monotonic() - t0
 
     def on_tag(m):
-        st['tag'] = tuple(m.data[:4])
+        d = list(m.data)
+        st['tag'] = (d[0], d[1], d[2], d[3], d[4], d[6]) if len(d) >= 7 else tuple(d[:4])
 
     def loop():
         t = time.monotonic() - t0
@@ -166,7 +192,7 @@ def main():
         pub.publish(tw)
         o = st['odom'] or (float('nan'),) * 3
         out.writerow([f'{t:.3f}', tr.estado, tr.dock] + [f'{x:.4f}' for x in o]
-                     + ([f'{x:.4f}' for x in tag] if tag else ['', '', '', '']) + [f'{v:.3f}', f'{w:.3f}'])
+                     + ([f'{x:.4f}' for x in tag[:4]] if tag else ['', '', '', '']) + [f'{v:.3f}', f'{w:.3f}'])
 
     node.create_subscription(Odometry, '/odom', on_odom, 10)
     node.create_subscription(Float32MultiArray, '/tag/dock', on_tag, 10)

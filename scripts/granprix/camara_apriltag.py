@@ -4,7 +4,7 @@
     python3 scripts/granprix/camara_apriltag.py --ros-args -p yaw_cam_deg:=0.0
 
 Publica (solo cuando ve un tag):
-    /tag/dock   std_msgs/Float32MultiArray  [id, dx, dy, dth_deg, z_cam, t]
+    /tag/dock   std_msgs/Float32MultiArray  [id, dx, dy, dth_deg, z_cam, t, x_cam]
                 pose del CENTRO del carrito en el marco del dock (ver tag_geom.py)
     /tag/pose   geometry_msgs/PoseStamped   pose del tag en el marco de la camara
                 (frame_id = "tag_<id>"), como pide la arquitectura del curso
@@ -76,7 +76,8 @@ class CamaraApriltag(Node):
         i, rvec, tvec, _ = min(medidas, key=lambda m: float(m[2].reshape(3)[2]))   # el tag mas cercano
         dx, dy, dth, z = pose_en_dock(rvec, tvec, self.c_f, self.z_dock, self.yaw_cam)
         now = self.get_clock().now()
-        self.pub_dock.publish(Float32MultiArray(data=[float(i), dx, dy, dth, z, now.nanoseconds * 1e-9]))
+        x_cam = float(tvec.reshape(3)[0])   # tag a la derecha (+) de la camara [m]: preciso aun lejos
+        self.pub_dock.publish(Float32MultiArray(data=[float(i), dx, dy, dth, z, now.nanoseconds * 1e-9, x_cam]))
         R, _ = cv2.Rodrigues(rvec)
         qw = math.sqrt(max(0.0, 1.0 + R[0, 0] + R[1, 1] + R[2, 2])) / 2.0
         ps = PoseStamped()
