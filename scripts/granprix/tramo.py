@@ -64,6 +64,7 @@ class Tramos:
         self.registro = []                           # resumen por dock
         self.yaw_ref = self.L = self.phi = None
         self.yaw_eje = None          # direccion del eje del dock siguiente, en el marco de /odom
+        self.desfase = []            # muestras de (angulo tag - angulo odometria) en el dock siguiente
         self.x0 = self.y0 = None
         self.chk = None                              # (t, yaw) para detectar giro sin avance
 
@@ -77,6 +78,13 @@ class Tramos:
             tag = tuple(medida[1:4])
             if self.yaw_eje is not None and odom is not None and len(medida) >= 6:
                 th_odom = math.degrees(norm(odom[2] - self.yaw_eje))
+                # El eje del dock puede no estar exactamente a 90 deg del anterior (tag algo girado,
+                # deriva lenta en la recta): se estima ese desfase con la MEDIANA de
+                # (angulo del tag - angulo de la odometria). La mediana ignora los saltos del tag lejano.
+                if medida[4] < 1.3:
+                    self.desfase = (self.desfase + [medida[3] - th_odom])[-60:]
+                if self.desfase:
+                    th_odom += sorted(self.desfase)[len(self.desfase) // 2]
                 tag = fusionar(medida[3], medida[4], medida[5], th_odom)
 
         if self.estado == 'ACOPLE':
@@ -141,6 +149,7 @@ class Tramos:
         self.L = math.hypot(ex, ey)
         self.yaw_ref = norm(odom[2] + self.phi / self.ca)
         self.yaw_eje = norm(odom[2] - th + math.pi / 2)   # el dock siguiente esta girado 90 deg a la izquierda
+        self.desfase = []
         self.registro[-1].update(phi=math.degrees(self.phi), L=self.L)
         self.dock = self.dock % 4 + 1
         self.restantes -= 1

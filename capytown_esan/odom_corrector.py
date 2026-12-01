@@ -74,6 +74,7 @@ class OdomCorrector(Node):
         self.imu_mono = None    # hora local (monotonic) del /imu anterior
         self.n_imu_used = 0
         self.n_imu_rechazado = 0
+        self.ventana = []       # (t, |giro ruedas|, |giro giroscopio|) de los ultimos 2 s
 
         in_topic = self.get_parameter('input_topic').value
         out_topic = self.get_parameter('output_topic').value
@@ -193,8 +194,15 @@ class OdomCorrector(Node):
             if (self.get_parameter('usar_imu_giro').value and 0.0 < dt <= 0.5
                     and max(abs(dth), abs(gyro_dth)) / dt > umbral
                     and self._imu_fresca()):
-                if abs(dth) / dt > 0.2 and abs(gyro_dth) < 0.2 * abs(dth):
-                    # las ruedas giran rapido y el giroscopio dice ~0: el giroscopio fallo
+                # Giroscopio "muerto": en los ultimos 2 s las ruedas giraron > 30 deg y el
+                # giroscopio casi nada. NO se decide con un solo paso: en un carrito de 4 ruedas
+                # es normal que las ruedas giren sin que el cuerpo gire (rozamiento), y en ese
+                # caso el que tiene razon es el giroscopio.
+                self.ventana.append((stamp, abs(dth), abs(gyro_dth)))
+                self.ventana = [v for v in self.ventana if stamp - v[0] <= 2.0]
+                ruedas = sum(v[1] for v in self.ventana)
+                giro = sum(v[2] for v in self.ventana)
+                if ruedas > math.radians(30) and giro < math.radians(2):
                     self.n_imu_rechazado += 1
                 else:
                     dth = gyro_dth * float(self.get_parameter('gyro_scale').value)
