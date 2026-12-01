@@ -142,7 +142,8 @@ class Tramos:
             if t - self.t_estado < self.t_estacion:
                 return 0.0, 0.0
             if self.pit is not None:
-                self.pose_pit = self.pit.fin(t, odom, self.post, self.dock, self.acople.despues)
+                giro = None if self.ang_imu is None else self.ang_imu * self.gyro_scale
+                self.pose_pit = self.pit.fin(t, odom, self.post, self.dock, self.acople.despues, giro)
                 self.cd, self.ca = self.pit.cd, self.pit.ca           # escalas recalibradas
             else:
                 self.pose_pit = self.acople.despues

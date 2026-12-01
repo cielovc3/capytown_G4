@@ -11,7 +11,7 @@ En cada dock, despues del acople fino:
   5. ESCALAS: entre este pit y el anterior se compara lo que midio la odometria con lo
      que paso de verdad (segun los tags):
         cd = distancia odometria / distancia real
-        ca = giro odometria / giro real
+        ca = giro GIROSCOPIO / giro real   (los giros se ejecutan con el giroscopio)
      y se actualizan con filtro exponencial: c <- c + alfa * (c_obs - c).
   6. Una fila por pit en csv/pits_<fecha>.csv.
 """
@@ -71,12 +71,12 @@ class Pit:
             csv.writer(f).writerow(self.COLUMNAS)
 
     def predecir(self, odom):
-        """Pose en el mapa segun la odometria desde el ultimo reset, corregida con cd y ca."""
+        """Pose en el mapa segun la odometria desde el ultimo reset (distancia corregida con cd)."""
         (ox, oy, oth), (mx, my, mth) = self.ancla
         rot = mth - oth
         ddx, ddy = (odom[0] - ox) / self.cd, (odom[1] - oy) / self.cd
         c, s = math.cos(rot), math.sin(rot)
-        return mx + c * ddx - s * ddy, my + s * ddx + c * ddy, norm(mth + norm(odom[2] - oth) / self.ca)
+        return mx + c * ddx - s * ddy, my + s * ddx + c * ddy, norm(mth + norm(odom[2] - oth))
 
     @staticmethod
     def _error(pred, real):
@@ -101,8 +101,9 @@ class Pit:
                          acople_despues_deg=abs(acople.despues[2]),
                          odom_antes_cm=e_cm, odom_antes_deg=e_deg)
 
-    def fin(self, t, odom, medidas, dock, despues):
-        """Tras la estacion: segunda medida, error despues, re-reset y escalas. Devuelve la pose (dock)."""
+    def fin(self, t, odom, medidas, dock, despues, giro=None):
+        """Tras la estacion: segunda medida, error despues, re-reset y escalas. Devuelve la pose (dock).
+        giro = angulo acumulado del giroscopio (rad, sin sesgo) o None."""
         pose = promedio(medidas) if len(medidas) >= 3 else despues
         real = a_mapa(dock, *pose, lado=self.lado)
         e, e_deg = self._error(self.predecir(odom), real)
@@ -112,19 +113,24 @@ class Pit:
         if f['odom_antes_cm']:
             f['mejora_pct'] = 100.0 * (1.0 - f['odom_despues_cm'] / f['odom_antes_cm'])
         if self.previo is not None:
-            (pox, poy, poth), (pmx, pmy, pmth) = self.previo
+            (pox, poy, poth), (pmx, pmy, pmth), giro_prev = self.previo
             d_odom = math.hypot(odom[0] - pox, odom[1] - poy)
             d_real = math.hypot(real[0] - pmx, real[1] - pmy)
-            g_odom, g_real = norm(odom[2] - poth), norm(real[2] - pmth)
+            g_real = norm(real[2] - pmth)
+            # 01/12: con la odometria, ca bajaba a 0.94 por las maniobras lentas del acople
+            # (las mide con ruedas) y achicaba los giros. El giro lo ejecuta el giroscopio:
+            # ca se mide con el mismo sensor que gira.
+            g_med = (giro - giro_prev) if (giro is not None and giro_prev is not None) \
+                else norm(odom[2] - poth)
             if d_real > 0.5:
                 f['cd_obs'] = d_odom / d_real
                 if RANGO_OBS[0] < f['cd_obs'] < RANGO_OBS[1]:
                     self.cd += self.alfa * (f['cd_obs'] - self.cd)
             if abs(g_real) > math.radians(45):
-                f['ca_obs'] = g_odom / g_real
+                f['ca_obs'] = g_med / g_real
                 if RANGO_OBS[0] < f['ca_obs'] < RANGO_OBS[1]:
                     self.ca += self.alfa * (f['ca_obs'] - self.ca)
-        self.previo = (odom, real)
+        self.previo = (odom, real, giro)
         f.update(cd=self.cd, ca=self.ca)
         self.filas.append(f)
         with open(self.ruta, 'a', newline='') as fh:
