@@ -16,6 +16,8 @@ import time
 
 TOL_POS = 0.04      # m, reto
 TOL_ANG = 6.0       # deg, reto
+D_TAG = 0.40        # m, del tag a la cruz del dock (z_dock 0.28 + c_f 0.12)
+FOV_UTIL = math.radians(30)   # mantiene el tag a menos de 30 deg del centro (la camara ve +-41)
 
 
 def clamp(v, lo, hi):
@@ -25,7 +27,7 @@ def clamp(v, lo, hi):
 class Acople:
     """Maquina de estados ESPERA -> ACERCAR -> VERIFICAR -> (RETROCEDER -> ACERCAR) -> OK | FALLA."""
 
-    def __init__(self, v_max=0.08, v_min=0.03, k_y=3.0, k_th=1.5, w_max=0.4, reintentos=2):
+    def __init__(self, v_max=0.10, v_min=0.03, k_y=3.0, k_th=1.5, w_max=0.4, reintentos=2):
         self.v_max, self.v_min, self.k_y, self.k_th, self.w_max = v_max, v_min, k_y, k_th, w_max
         self.reintentos_max = reintentos
         self.estado, self.motivo = 'ESPERA', ''
@@ -60,11 +62,16 @@ class Acople:
             if edad > 3.0:
                 self.estado, self.motivo = 'FALLA', 'tag perdido mas de 3 s'
                 return 0.0, 0.0
-            if edad > 0.4 or dt_estado > 30.0:
-                if dt_estado > 30.0:
-                    self.estado, self.motivo = 'FALLA', 'acercamiento excedio 30 s'
-                return 0.0, 0.0           # sin medicion reciente: quieto
+            if dt_estado > 40.0:
+                self.estado, self.motivo = 'FALLA', 'acercamiento excedio 40 s'
+                return 0.0, 0.0
             _, dx, dy, dth = self.ultima
+            # direccion del tag vista desde el carrito (0 = al centro de la imagen)
+            rumbo_tag = math.atan2(-dy, D_TAG - dx)
+            if edad > 0.4:
+                # se perdio el tag: girar en el sitio hacia donde se vio por ultima vez
+                b = rumbo_tag - math.radians(dth)
+                return 0.0, clamp(1.0 * b, -0.3, 0.3) if abs(b) > math.radians(20) else 0.0
             falta = -dx                   # m que faltan para llegar a la cruz
             if falta <= 0.005:
                 self.verif = []
@@ -72,6 +79,8 @@ class Acople:
                 return 0.0, 0.0
             v = clamp(0.5 * falta, self.v_min, self.v_max)
             th_des = 0.0 if falta < 0.06 else clamp(-math.atan(self.k_y * dy), -0.45, 0.45)
+            # sin perder el tag de vista: el rumbo deseado no puede alejarlo mas de 30 deg del centro
+            th_des = clamp(th_des, rumbo_tag - FOV_UTIL, rumbo_tag + FOV_UTIL)
             w = clamp(self.k_th * (th_des - math.radians(dth)), -self.w_max, self.w_max)
             return v, w
 

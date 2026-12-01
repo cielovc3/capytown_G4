@@ -32,7 +32,7 @@ class Tramos:
     """ACOPLE -> GIRO -> RECTA -> ACOPLE (siguiente dock) ... -> FIN | FALLA."""
 
     def __init__(self, dock_inicial=1, tramos=1, lado=2.0, v=0.10, w_giro=0.35, w_lento=0.15,
-                 freno_giro=math.radians(4.5), acel=0.4, dist_acople=0.6, cd=1.0, ca=1.0):
+                 freno_giro=math.radians(4.5), acel=0.4, dist_acople=1.5, cd=1.0, ca=1.0):
         self.dock, self.restantes = dock_inicial, tramos
         self.lado, self.v, self.w_giro, self.w_lento = lado, v, w_giro, w_lento
         self.freno, self.acel, self.dist_acople = freno_giro, acel, dist_acople
@@ -89,7 +89,7 @@ class Tramos:
         if self.estado == 'RECTA':
             recorrido = math.hypot(x - self.x0, y - self.y0)
             if tag is not None and -tag[0] < self.dist_acople:
-                self.acople = Acople()                 # el tag del dock siguiente ya se ve cerca
+                self.acople = Acople()                 # el tag del dock siguiente ya se ve (< 1,5 m)
                 self.acople.paso(t, tag)
                 self._ir('ACOPLE', t)
                 return 0.0, 0.0
