@@ -275,8 +275,9 @@ class Tramos:
         self.phi = norm(math.atan2(ey, ex) - th)
         self.L = math.hypot(ex, ey)
         # compensacion fija: se piden giro_extra grados de mas (por defecto 0)
-        # ca = giro medido / giro real (pit.py): para girar phi de verdad, el sensor debe marcar phi*ca
-        self.phi_obj = self.phi * self.ca + math.copysign(self.giro_extra, self.phi)
+        # El giro lo mide el giroscopio directo (preciso en 6 s): no se escala con ca (ca es de la
+        # odometria y se usa en la prediccion de pose del pit).
+        self.phi_obj = self.phi + math.copysign(self.giro_extra, self.phi)
         self.yaw_ref = norm(odom[2] + self.phi_obj)
         self.yaw_giro0 = odom[2]
         self.imu0 = self.ang_imu

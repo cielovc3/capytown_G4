@@ -11,8 +11,10 @@ En cada dock, despues del acople fino:
   5. ESCALAS: entre este pit y el anterior se compara lo que midio la odometria con lo
      que paso de verdad (segun los tags):
         cd = distancia odometria / distancia real
-        ca = giro GIROSCOPIO / giro real   (los giros se ejecutan con el giroscopio),
-             medido sobre los ultimos 4 tramos (una vuelta): asi no lo engana un tag girado
+        ca = giro ODOMETRIA / giro real, medido sobre los ultimos 4 tramos (una vuelta: asi no
+             lo engana un tag girado). Corrige la PREDICCION de la odometria. Los giros NO usan
+             ca: los mide el giroscopio directo (01/12: en una vuelta de ~170 s el giroscopio
+             acumula ~25 deg de deriva lenta, que no afecta un giro de 6 s pero si a ca).
      y se actualizan con filtro exponencial: c <- c + alfa * (c_obs - c).
   6. Una fila por pit en csv/pits_<fecha>.csv.
 """
@@ -73,12 +75,12 @@ class Pit:
             csv.writer(f).writerow(self.COLUMNAS)
 
     def predecir(self, odom):
-        """Pose en el mapa segun la odometria desde el ultimo reset (distancia corregida con cd)."""
+        """Pose en el mapa segun la odometria desde el ultimo reset, corregida con cd y ca."""
         (ox, oy, oth), (mx, my, mth) = self.ancla
         rot = mth - oth
         ddx, ddy = (odom[0] - ox) / self.cd, (odom[1] - oy) / self.cd
         c, s = math.cos(rot), math.sin(rot)
-        return mx + c * ddx - s * ddy, my + s * ddx + c * ddy, norm(mth + norm(odom[2] - oth))
+        return mx + c * ddx - s * ddy, my + s * ddx + c * ddy, norm(mth + norm(odom[2] - oth) / self.ca)
 
     @staticmethod
     def _error(pred, real):
@@ -126,8 +128,7 @@ class Pit:
             # girado en la pared, un tramo parece "mas giro" y el siguiente "menos"; en 4 tramos
             # se cancela (siempre suman 360 deg). 01/12: por tramo, ca bajaba a 0.96 y achicaba
             # los giros ~4 deg -> llegaba 15-30 cm de costado y con reintentos.
-            g_med = (giro - giro_prev) if (giro is not None and giro_prev is not None) \
-                else norm(odom[2] - poth)
+            g_med = norm(odom[2] - poth)
             self.giros.append((g_med, norm(real[2] - pmth)))
             if len(self.giros) >= 4:
                 med = sum(g[0] for g in self.giros[-4:])

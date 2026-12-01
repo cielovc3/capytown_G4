@@ -95,9 +95,15 @@ class Acople:
         if self.estado == 'VERIFICAR':
             if dt_estado > 0.5 and medida is not None:     # deja asentar 0.5 s y promedia
                 self.verif.append(medida)
-            if dt_estado > 1.5 or len(self.verif) >= 10:
-                if not self.verif:
-                    self.estado, self.motivo = 'FALLA', 'no se ve el tag al verificar'
+            # 01/12: a veces la camara no entrega medidas por ~1 s justo al frenar (la camara si
+            # veia el tag despues). Se espera hasta 3 s por 3 medidas; si no llegan, se reintenta.
+            if len(self.verif) >= 10 or (dt_estado > 1.5 and len(self.verif) >= 3) or dt_estado > 3.0:
+                if len(self.verif) < 3:
+                    if self.reintentos < self.reintentos_max:
+                        self.reintentos += 1
+                        self._cambiar('RETROCEDER', t)
+                    else:
+                        self.estado, self.motivo = 'FALLA', 'no se ve el tag al verificar'
                     return 0.0, 0.0
                 n = len(self.verif)
                 dx = sum(m[0] for m in self.verif) / n
