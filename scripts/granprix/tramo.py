@@ -32,8 +32,8 @@ def norm(a):
 
 
 D_TAG = 0.40     # m, del tag a la cruz del dock
-C_F = 0.12       # m, de la camara al centro del carrito
-YAW_CAM = math.radians(5.5)   # la camara mira 5.5 deg a la IZQUIERDA del eje (igual que camara_apriltag)
+C_F = 0.134      # m, de la camara al centro del carrito (medido 01/12)
+YAW_CAM = math.radians(0.5)   # cuanto mira la camara a la IZQUIERDA del eje (igual que camara_apriltag)
 
 
 def fusionar(dth_tag, z, x_cam, th_odom):
@@ -309,7 +309,7 @@ def main():
     node.declare_parameter('giro_extra_deg', 0.0)   # grados de mas en cada giro
     node.declare_parameter('pausa_giro', 0.0)       # s quieto tras cada giro (para medirlo)
     node.declare_parameter('t_estacion', 3.0)       # s quieto en cada dock (estacion simulada)
-    node.declare_parameter('yaw_cam_deg', 5.5)      # MISMO valor que en camara_apriltag.py
+    node.declare_parameter('yaw_cam_deg', 0.5)      # MISMO valor que en camara_apriltag.py
     pub = node.create_publisher(Twist, '/cmd_vel', 10)
     tr = Tramos(int(node.get_parameter('dock_inicial').value), int(node.get_parameter('tramos').value),
                 giro_extra=math.radians(float(node.get_parameter('giro_extra_deg').value)),
