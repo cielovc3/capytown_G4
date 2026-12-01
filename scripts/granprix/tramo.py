@@ -53,7 +53,7 @@ class Tramos:
 
     def __init__(self, dock_inicial=1, tramos=1, lado=2.0, v=0.10, w_giro=0.35, w_lento=0.15,
                  freno_giro=math.radians(4.5), acel=0.4, dist_acople=1.0, cd=1.0, ca=1.0,
-                 giro_extra=math.radians(5.0)):
+                 giro_extra=math.radians(2.0), pausa_giro=0.0):
         self.dock, self.restantes = dock_inicial, tramos
         self.lado, self.v, self.w_giro, self.w_lento = lado, v, w_giro, w_lento
         self.freno, self.acel, self.dist_acople = freno_giro, acel, dist_acople
@@ -70,7 +70,9 @@ class Tramos:
         self.phi_obj = 0.0           # giro a hacer (rad), ya corregido por ca
         self.gyro_scale = 1.013      # el giroscopio marca ~1.3 % menos (25/11)
         self.freno_imu = math.radians(1.5)
-        self.giro_extra = giro_extra  # en la pista cada giro queda ~5 deg corto: se suman (01/12)
+        self.giro_extra = giro_extra  # grados de mas en cada giro (01/12: tras el arreglo del freno, ~2)
+        self.pausa_giro = pausa_giro  # s quieto al terminar el giro (para medirlo a mano)
+        self.yaw_giro0 = None         # yaw de odometria al empezar el giro
         self.desfase = []            # muestras de (angulo tag - angulo odometria) en el dock siguiente
         self.x0 = self.y0 = None
         self.chk = None                              # (t, yaw) para detectar giro sin avance
@@ -105,6 +107,8 @@ class Tramos:
                 self._planear(odom, t)
                 return 0.0, 0.0
             if self.acople.estado == 'FALLA':
+                self.registro.append(dict(dock=self.dock, antes=self.acople.antes,
+                                          despues=self.acople.despues, reintentos=self.acople.reintentos))
                 self.estado, self.motivo = 'FALLA', f'acople en D{self.dock}: {self.acople.motivo}'
             return v, w
 
@@ -122,6 +126,7 @@ class Tramos:
                     self.w_cmd = 0.0
                     self.yaw_ref = norm(yaw + falta)      # la recta mantiene este rumbo
                     self.x0, self.y0 = x, y
+                    self._medir_giro(yaw, 'fin')
                     self._ir('RECTA', t)
                     return 0.0, 0.0
             # seguridad: si se ordena girar y la odometria no avanza 3 deg en 3 s, parar
@@ -131,9 +136,10 @@ class Tramos:
                     self.estado, self.motivo = 'FALLA', 'no se registra el giro (revisar /imu y /odom)'
                     return 0.0, 0.0
                 self.chk = (t, medido)
-            elif abs(falta) <= self.freno:          # sin /imu: giro con la odometria
+            elif self.ang_imu is None and abs(falta) <= self.freno:   # SOLO sin /imu: giro con la odometria
                 self.w_cmd = 0.0
                 self.x0, self.y0 = x, y
+                self._medir_giro(yaw, 'fin')
                 self._ir('RECTA', t)
                 return 0.0, 0.0
             if t - self.t_estado > 20.0:
@@ -144,6 +150,11 @@ class Tramos:
             return 0.0, self.w_cmd
 
         if self.estado == 'RECTA':
+            quieto = max(self.pausa_giro, 1.0)
+            if 'gyro_quieto' not in self.registro[-1] and t - self.t_estado >= quieto:
+                self._medir_giro(yaw, 'quieto')     # incluye lo que siguio girando por inercia
+            if t - self.t_estado < self.pausa_giro:
+                return 0.0, 0.0                     # pausa para medir el giro a mano
             recorrido = math.hypot(x - self.x0, y - self.y0)
             if tag is not None and -tag[0] < self.dist_acople:
                 self.acople = Acople()                 # el tag del dock siguiente ya se ve (< 1,0 m)
@@ -157,6 +168,15 @@ class Tramos:
             return self.v, w
 
         return 0.0, 0.0
+
+    def _medir_giro(self, yaw, cuando):
+        """Guarda cuanto se giro segun el giroscopio y segun la odometria."""
+        r = self.registro[-1]
+        r['pedido'] = math.degrees(self.phi_obj)
+        if self.ang_imu is not None and self.imu0 is not None:
+            r['gyro_' + cuando] = math.degrees((self.ang_imu - self.imu0) * self.gyro_scale)
+        if self.yaw_giro0 is not None:
+            r['odom_' + cuando] = math.degrees(norm(yaw - self.yaw_giro0))
 
     def imu(self, gz, dt):
         """Suma el giro del giroscopio (rad/s * s). Lo llama el nodo con cada /imu."""
@@ -172,9 +192,10 @@ class Tramos:
         ex, ey = 0.0 - dx, self.lado - dy           # vector a la cruz siguiente, en el marco del dock
         self.phi = norm(math.atan2(ey, ex) - th)
         self.L = math.hypot(ex, ey)
-        # compensacion fija: el giro real queda corto ~5 deg, asi que se pide 5 deg mas (90 -> 95)
+        # compensacion fija: se piden giro_extra grados de mas (90 -> 92)
         self.phi_obj = self.phi / self.ca + math.copysign(self.giro_extra, self.phi)
         self.yaw_ref = norm(odom[2] + self.phi_obj)
+        self.yaw_giro0 = odom[2]
         self.imu0 = self.ang_imu
         self.yaw_eje = norm(odom[2] - th + math.pi / 2)   # el dock siguiente esta girado 90 deg a la izquierda
         self.desfase = []
@@ -200,16 +221,18 @@ def main():
     node = Node('tramo')
     node.declare_parameter('dock_inicial', 1)
     node.declare_parameter('tramos', 1)
-    node.declare_parameter('giro_extra_deg', 5.0)   # grados de mas en cada giro
+    node.declare_parameter('giro_extra_deg', 2.0)   # grados de mas en cada giro
+    node.declare_parameter('pausa_giro', 0.0)       # s quieto tras cada giro (para medirlo)
     pub = node.create_publisher(Twist, '/cmd_vel', 10)
     tr = Tramos(int(node.get_parameter('dock_inicial').value), int(node.get_parameter('tramos').value),
-                giro_extra=math.radians(float(node.get_parameter('giro_extra_deg').value)))
+                giro_extra=math.radians(float(node.get_parameter('giro_extra_deg').value)),
+                pausa_giro=float(node.get_parameter('pausa_giro').value))
     node.get_logger().info(f'giro_extra = {tr.giro_extra * 57.2958:.1f} deg por giro')
     os.makedirs('csv', exist_ok=True)
     ruta = time.strftime('csv/tramo_%Y%m%d_%H%M%S.csv')
     f = open(ruta, 'w', newline='')
     out = csv.writer(f)
-    out.writerow(['t', 'estado', 'dock', 'x', 'y', 'yaw', 'tag_id', 'dx', 'dy', 'dth', 'v', 'w'])
+    out.writerow(['t', 'estado', 'dock', 'x', 'y', 'yaw', 'tag_id', 'dx', 'dy', 'dth', 'v', 'w', 'imu_deg'])
     st = {'odom': None, 'tag': None, 'odom_t': -1e9}
     t0 = time.monotonic()
 
@@ -242,7 +265,8 @@ def main():
         pub.publish(tw)
         o = st['odom'] or (float('nan'),) * 3
         out.writerow([f'{t:.3f}', tr.estado, tr.dock] + [f'{x:.4f}' for x in o]
-                     + ([f'{x:.4f}' for x in tag[:4]] if tag else ['', '', '', '']) + [f'{v:.3f}', f'{w:.3f}'])
+                     + ([f'{x:.4f}' for x in tag[:4]] if tag else ['', '', '', '']) + [f'{v:.3f}', f'{w:.3f}',
+                        '' if tr.ang_imu is None else f'{math.degrees(tr.ang_imu * tr.gyro_scale):.2f}'])
 
     node.create_subscription(Odometry, '/odom', on_odom, 10)
     node.create_subscription(Imu, '/imu', on_imu, qos_profile_sensor_data)
@@ -269,6 +293,10 @@ def main():
         for r in tr.registro:
             print(f"  D{r['dock']}: ANTES {fmt(r['antes'])} | DESPUES {fmt(r['despues'])} | reintentos {r['reintentos']}"
                   + (f" | giro {r['phi']:+.1f} deg, recta {r['L']:.2f} m" if 'phi' in r else ''))
+            if 'pedido' in r:
+                g = lambda k: f"{r[k]:+.1f}" if k in r else '-'
+                print(f"      giro pedido {r['pedido']:+.1f} | giroscopio {g('gyro_fin')} al frenar, {g('gyro_quieto')} quieto"
+                      f" | odometria {g('odom_fin')} al frenar, {g('odom_quieto')} quieto")
         node.destroy_node()
         rclpy.try_shutdown()
 
