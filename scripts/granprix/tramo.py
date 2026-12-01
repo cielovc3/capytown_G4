@@ -64,6 +64,11 @@ class Tramos:
         self.registro = []                           # resumen por dock
         self.yaw_ref = self.L = self.phi = None
         self.yaw_eje = None          # direccion del eje del dock siguiente, en el marco de /odom
+        self.ang_imu = None          # giro acumulado por el giroscopio (rad), lo suma imu()
+        self.imu0 = None             # valor de ang_imu al empezar el giro
+        self.phi_obj = 0.0           # giro a hacer (rad), ya corregido por ca
+        self.gyro_scale = 1.013      # el giroscopio marca ~1.3 % menos (25/11)
+        self.freno_imu = math.radians(1.5)
         self.desfase = []            # muestras de (angulo tag - angulo odometria) en el dock siguiente
         self.x0 = self.y0 = None
         self.chk = None                              # (t, yaw) para detectar giro sin avance
@@ -107,13 +112,24 @@ class Tramos:
 
         if self.estado == 'GIRO':
             falta = norm(self.yaw_ref - yaw)
-            # seguridad: si se ordena girar y la odometria no avanza 3 deg en 3 s, parar
-            if self.chk is None or t - self.chk[0] >= 3.0:
-                if self.chk is not None and abs(self.w_cmd) > 0.1 and abs(norm(yaw - self.chk[1])) < math.radians(3):
-                    self.estado, self.motivo = 'FALLA', 'la odometria no registra el giro (revisar /imu y /odom)'
+            if self.ang_imu is not None and self.imu0 is not None:
+                # Giro medido DIRECTO con el giroscopio (como giro_imu_prueba.py: 10/10 giros,
+                # +-0.8 deg). Frena 1.5 deg antes: el carrito sigue ~1.4 deg por inercia.
+                falta = self.phi_obj - (self.ang_imu - self.imu0) * self.gyro_scale
+                if abs(falta) <= self.freno_imu:
+                    self.w_cmd = 0.0
+                    self.yaw_ref = norm(yaw + falta)      # la recta mantiene este rumbo
+                    self.x0, self.y0 = x, y
+                    self._ir('RECTA', t)
                     return 0.0, 0.0
-                self.chk = (t, yaw)
-            if abs(falta) <= self.freno:
+            # seguridad: si se ordena girar y la odometria no avanza 3 deg en 3 s, parar
+            medido = (self.ang_imu * self.gyro_scale) if self.ang_imu is not None else yaw
+            if self.chk is None or t - self.chk[0] >= 3.0:
+                if self.chk is not None and abs(self.w_cmd) > 0.1 and abs(medido - self.chk[1]) < math.radians(3):
+                    self.estado, self.motivo = 'FALLA', 'no se registra el giro (revisar /imu y /odom)'
+                    return 0.0, 0.0
+                self.chk = (t, medido)
+            elif abs(falta) <= self.freno:          # sin /imu: giro con la odometria
                 self.w_cmd = 0.0
                 self.x0, self.y0 = x, y
                 self._ir('RECTA', t)
@@ -140,6 +156,13 @@ class Tramos:
 
         return 0.0, 0.0
 
+    def imu(self, gz, dt):
+        """Suma el giro del giroscopio (rad/s * s). Lo llama el nodo con cada /imu."""
+        if 0.0 < dt <= 0.2 and math.isfinite(gz):
+            self.ang_imu = (self.ang_imu or 0.0) + gz * dt
+        elif self.ang_imu is None:
+            self.ang_imu = 0.0
+
     def _planear(self, odom, t):
         """Desde la pose medida en el dock actual hacia la cruz del siguiente (2 m a la izquierda)."""
         dx, dy, dth = self.acople.despues
@@ -148,6 +171,8 @@ class Tramos:
         self.phi = norm(math.atan2(ey, ex) - th)
         self.L = math.hypot(ex, ey)
         self.yaw_ref = norm(odom[2] + self.phi / self.ca)
+        self.phi_obj = self.phi / self.ca
+        self.imu0 = self.ang_imu
         self.yaw_eje = norm(odom[2] - th + math.pi / 2)   # el dock siguiente esta girado 90 deg a la izquierda
         self.desfase = []
         self.registro[-1].update(phi=math.degrees(self.phi), L=self.L)
@@ -164,6 +189,8 @@ def main():
     from rclpy.signals import SignalHandlerOptions
     from geometry_msgs.msg import Twist
     from nav_msgs.msg import Odometry
+    from rclpy.qos import qos_profile_sensor_data
+    from sensor_msgs.msg import Imu
     from std_msgs.msg import Float32MultiArray
 
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
@@ -187,6 +214,14 @@ def main():
         st['odom'] = (p.position.x, p.position.y, yaw)
         st['odom_t'] = time.monotonic() - t0
 
+    imu_t = {'prev': None}
+
+    def on_imu(m):
+        ahora = time.monotonic()          # hora de llegada: no depende del reloj del ESP32
+        dt = ahora - imu_t['prev'] if imu_t['prev'] is not None else 0.0
+        imu_t['prev'] = ahora
+        tr.imu(m.angular_velocity.z, dt)
+
     def on_tag(m):
         d = list(m.data)
         st['tag'] = (d[0], d[1], d[2], d[3], d[4], d[6]) if len(d) >= 7 else tuple(d[:4])
@@ -204,6 +239,7 @@ def main():
                      + ([f'{x:.4f}' for x in tag[:4]] if tag else ['', '', '', '']) + [f'{v:.3f}', f'{w:.3f}'])
 
     node.create_subscription(Odometry, '/odom', on_odom, 10)
+    node.create_subscription(Imu, '/imu', on_imu, qos_profile_sensor_data)
     node.create_subscription(Float32MultiArray, '/tag/dock', on_tag, 10)
     node.create_timer(0.05, loop)
     print(f'Tramos desde D{tr.dock}: {tr.restantes} tramo(s). CSV {ruta}', flush=True)
