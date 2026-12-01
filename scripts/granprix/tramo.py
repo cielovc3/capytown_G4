@@ -32,7 +32,7 @@ class Tramos:
     """ACOPLE -> GIRO -> RECTA -> ACOPLE (siguiente dock) ... -> FIN | FALLA."""
 
     def __init__(self, dock_inicial=1, tramos=1, lado=2.0, v=0.10, w_giro=0.35, w_lento=0.15,
-                 freno_giro=math.radians(4.5), acel=0.4, dist_acople=1.5, cd=1.0, ca=1.0):
+                 freno_giro=math.radians(4.5), acel=0.4, dist_acople=1.0, cd=1.0, ca=1.0):
         self.dock, self.restantes = dock_inicial, tramos
         self.lado, self.v, self.w_giro, self.w_lento = lado, v, w_giro, w_lento
         self.freno, self.acel, self.dist_acople = freno_giro, acel, dist_acople
@@ -44,6 +44,7 @@ class Tramos:
         self.registro = []                           # resumen por dock
         self.yaw_ref = self.L = self.phi = None
         self.x0 = self.y0 = None
+        self.chk = None                              # (t, yaw) para detectar giro sin avance
 
     def _ir(self, estado, t):
         self.estado, self.t_estado = estado, t
@@ -74,6 +75,12 @@ class Tramos:
 
         if self.estado == 'GIRO':
             falta = norm(self.yaw_ref - yaw)
+            # seguridad: si se ordena girar y la odometria no avanza 3 deg en 3 s, parar
+            if self.chk is None or t - self.chk[0] >= 3.0:
+                if self.chk is not None and abs(self.w_cmd) > 0.1 and abs(norm(yaw - self.chk[1])) < math.radians(3):
+                    self.estado, self.motivo = 'FALLA', 'la odometria no registra el giro (revisar /imu y /odom)'
+                    return 0.0, 0.0
+                self.chk = (t, yaw)
             if abs(falta) <= self.freno:
                 self.w_cmd = 0.0
                 self.x0, self.y0 = x, y
@@ -89,7 +96,7 @@ class Tramos:
         if self.estado == 'RECTA':
             recorrido = math.hypot(x - self.x0, y - self.y0)
             if tag is not None and -tag[0] < self.dist_acople:
-                self.acople = Acople()                 # el tag del dock siguiente ya se ve (< 1,5 m)
+                self.acople = Acople()                 # el tag del dock siguiente ya se ve (< 1,0 m)
                 self.acople.paso(t, tag)
                 self._ir('ACOPLE', t)
                 return 0.0, 0.0
@@ -113,6 +120,7 @@ class Tramos:
         self.dock = self.dock % 4 + 1
         self.restantes -= 1
         self.w_cmd = 0.0
+        self.chk = None
         self._ir('GIRO', t)
 
 
@@ -135,7 +143,7 @@ def main():
     f = open(ruta, 'w', newline='')
     out = csv.writer(f)
     out.writerow(['t', 'estado', 'dock', 'x', 'y', 'yaw', 'tag_id', 'dx', 'dy', 'dth', 'v', 'w'])
-    st = {'odom': None, 'tag': None}
+    st = {'odom': None, 'tag': None, 'odom_t': -1e9}
     t0 = time.monotonic()
 
     def on_odom(m):
@@ -143,6 +151,7 @@ def main():
         q = p.orientation
         yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
         st['odom'] = (p.position.x, p.position.y, yaw)
+        st['odom_t'] = time.monotonic() - t0
 
     def on_tag(m):
         st['tag'] = tuple(m.data[:4])
@@ -150,7 +159,8 @@ def main():
     def loop():
         t = time.monotonic() - t0
         tag, st['tag'] = st['tag'], None
-        v, w = tr.paso(t, st['odom'], tag)
+        odom = st['odom'] if t - st['odom_t'] < 0.5 else None   # sin /odom reciente => quieto
+        v, w = tr.paso(t, odom, tag)
         tw = Twist()
         tw.linear.x, tw.angular.z = float(v), float(w)
         pub.publish(tw)

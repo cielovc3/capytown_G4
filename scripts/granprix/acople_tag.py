@@ -59,8 +59,8 @@ class Acople:
             return 0.0, 0.0
 
         if self.estado == 'ACERCAR':
-            if edad > 3.0:
-                self.estado, self.motivo = 'FALLA', 'tag perdido mas de 3 s'
+            if edad > 5.0:
+                self.estado, self.motivo = 'FALLA', 'tag perdido mas de 5 s'
                 return 0.0, 0.0
             if dt_estado > 40.0:
                 self.estado, self.motivo = 'FALLA', 'acercamiento excedio 40 s'
@@ -69,9 +69,14 @@ class Acople:
             # direccion del tag vista desde el carrito (0 = al centro de la imagen)
             rumbo_tag = math.atan2(-dy, D_TAG - dx)
             if edad > 0.4:
-                # se perdio el tag: girar en el sitio hacia donde se vio por ultima vez
                 b = rumbo_tag - math.radians(dth)
-                return 0.0, clamp(1.0 * b, -0.3, 0.3) if abs(b) > math.radians(20) else 0.0
+                if abs(b) > math.radians(20):
+                    # el tag quedo a un costado: girar en el sitio hacia donde se vio por ultima vez
+                    return 0.0, clamp(1.0 * b, -0.3, 0.3)
+                if -dx > 0.30:
+                    # el tag estaba al frente pero lejos (se ve chico y a ratos): seguir avanzando despacio
+                    return 0.05, 0.0
+                return 0.0, 0.0
             falta = -dx                   # m que faltan para llegar a la cruz
             if falta <= 0.005:
                 self.verif = []

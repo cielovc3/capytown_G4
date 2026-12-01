@@ -10,6 +10,7 @@ En las rectas se usan las ruedas: el firmware pone en cero los giros muy lentos.
 La posicion (x, y) siempre sale de las ruedas. usar_imu_giro:=false vuelve al original.
 """
 import math
+import time
 
 import rclpy
 from rclpy.node import Node
@@ -70,7 +71,9 @@ class OdomCorrector(Node):
         self.gyro_rate = 0.0
         self.imu_stamp = None
         self.imu_rx = None
+        self.imu_mono = None    # hora local (monotonic) del /imu anterior
         self.n_imu_used = 0
+        self.n_imu_rechazado = 0
 
         in_topic = self.get_parameter('input_topic').value
         out_topic = self.get_parameter('output_topic').value
@@ -128,12 +131,17 @@ class OdomCorrector(Node):
     def _imu_cb(self, msg):
         """Integra la velocidad angular z entre mensajes, con la hora del header."""
         stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        mono = time.monotonic()
         gz = msg.angular_velocity.z
         if self.imu_stamp is not None and math.isfinite(gz):
             dt = stamp - self.imu_stamp
-            if 0.0 < dt <= 0.2:   # descarta huecos y timestamps repetidos o regresivos
+            if not 0.0 < dt <= 0.2:
+                # header invalido (p. ej. recien encendido, el ESP32 sin hora): usar la hora de llegada
+                dt = mono - self.imu_mono
+            if 0.0 < dt <= 0.2:   # descarta huecos
                 self.gyro_acc += 0.5 * (self.gyro_rate + gz) * dt   # trapecio
         self.imu_stamp = stamp
+        self.imu_mono = mono
         self.gyro_rate = gz if math.isfinite(gz) else 0.0
         self.imu_rx = self.get_clock().now()
 
@@ -152,6 +160,11 @@ class OdomCorrector(Node):
         if self.n_imu_used:
             self.get_logger().info(f'D7: {self.n_imu_used} pasos con rumbo del giroscopio (ultimos 5 s)')
             self.n_imu_used = 0
+        if self.n_imu_rechazado:
+            self.get_logger().warn(
+                f'D7: {self.n_imu_rechazado} pasos con el giroscopio casi en 0 mientras las ruedas '
+                'giraban: se usaron las ruedas (revisar /imu o reiniciar el ESP32)')
+            self.n_imu_rechazado = 0
 
     def _cb(self, msg):
         self.n_msgs += 1
@@ -180,9 +193,13 @@ class OdomCorrector(Node):
             if (self.get_parameter('usar_imu_giro').value and 0.0 < dt <= 0.5
                     and max(abs(dth), abs(gyro_dth)) / dt > umbral
                     and self._imu_fresca()):
-                dth = gyro_dth * float(self.get_parameter('gyro_scale').value)
-                usar_imu = True
-                self.n_imu_used += 1
+                if abs(dth) / dt > 0.2 and abs(gyro_dth) < 0.2 * abs(dth):
+                    # las ruedas giran rapido y el giroscopio dice ~0: el giroscopio fallo
+                    self.n_imu_rechazado += 1
+                else:
+                    dth = gyro_dth * float(self.get_parameter('gyro_scale').value)
+                    usar_imu = True
+                    self.n_imu_used += 1
             th_mid = self.th + 0.5 * dth
             self.x += ds * math.cos(th_mid)
             self.y += ds * math.sin(th_mid)

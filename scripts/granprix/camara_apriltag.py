@@ -57,11 +57,11 @@ class CamaraApriltag(Node):
                                f'yaw_cam={self.yaw_cam} deg, servos {gp("servo_s1")}/{gp("servo_s2")}')
 
     def loop(self):
-        if self.n_servo < 10:        # repite la orden de los servos al arrancar (por si se pierde)
+        self.n_servo += 1
+        if self.n_servo % 15 == 1:   # ~1 vez por segundo: la camara vuelve a su lugar aunque el ESP32 tarde o se reinicie
             s1, s2, v1, v2 = self.servos
             s1.publish(Int32(data=v1))
             s2.publish(Int32(data=v2))
-            self.n_servo += 1
         ok, frame = self.cap.read()
         if not ok:
             return
