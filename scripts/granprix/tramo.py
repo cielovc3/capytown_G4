@@ -40,7 +40,9 @@ def fusionar(dth_tag, z, x_cam, th_odom):
     Se mezcla: rumbo de la odometria lejos, rumbo del tag cerca (z < 0.5 m).
     Devuelve (dx, dy, dth_deg) del centro del carrito en el marco del dock.
     """
-    wt = clamp((0.9 - z) / 0.4, 0.0, 1.0)
+    # 01/12: con el sesgo del giroscopio corregido, el rumbo de la odometria es bueno (+-2 deg):
+    # se usa hasta 0.6 m y recien cerca (z <= 0.35 m) manda el angulo del tag.
+    wt = clamp((0.6 - z) / 0.25, 0.0, 1.0)
     th = math.radians(wt * dth_tag + (1.0 - wt) * th_odom)
     r = math.hypot(x_cam, z)
     a = th - math.atan2(x_cam, z)                 # direccion camara -> tag, en el marco del dock
@@ -93,9 +95,11 @@ class Tramos:
                 # El eje del dock puede no estar exactamente a 90 deg del anterior (tag algo girado,
                 # deriva lenta en la recta): se estima ese desfase con la MEDIANA de
                 # (angulo del tag - angulo de la odometria). La mediana ignora los saltos del tag lejano.
-                if medida[4] < 1.3:
+                # Solo con el tag CERCA (z < 0.6 m) su angulo es confiable. Antes se aceptaba hasta
+                # 1.3 m y las primeras muestras (ruidosas) movian todo => serpenteo al detectar el tag.
+                if medida[4] < 0.6:
                     self.desfase = (self.desfase + [medida[3] - th_odom])[-60:]
-                if self.desfase:
+                if len(self.desfase) >= 5:
                     th_odom += sorted(self.desfase)[len(self.desfase) // 2]
                 tag = fusionar(medida[3], medida[4], medida[5], th_odom)
 
