@@ -83,7 +83,10 @@ class Acople:
                 self._cambiar('VERIFICAR', t)
                 return 0.0, 0.0
             v = clamp(0.5 * falta, self.v_min, self.v_max)
-            th_des = 0.0 if falta < 0.06 else clamp(-math.atan(self.k_y * dy), -0.45, 0.45)
+            # apunta a recuperar el lateral en ~la distancia que falta (minimo 0.30 m): de lejos
+            # corrige suave (antes k_y=3 fijo: 9 cm a 1 m => giro de 15 deg y zigzag); de cerca
+            # queda igual que antes (1/0.30 = 3.3).
+            th_des = 0.0 if falta < 0.06 else clamp(-math.atan2(dy, max(falta, 0.30)), -0.45, 0.45)
             # sin perder el tag de vista: el rumbo deseado no puede alejarlo mas de 30 deg del centro
             th_des = clamp(th_des, rumbo_tag - FOV_UTIL, rumbo_tag + FOV_UTIL)
             w = clamp(self.k_th * (th_des - math.radians(dth)), -self.w_max, self.w_max)

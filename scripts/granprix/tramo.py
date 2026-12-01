@@ -57,6 +57,19 @@ def fusionar(dth_tag, z, x_cam, th_odom):
     return cx - C_F * math.cos(th), cy - C_F * math.sin(th), math.degrees(th)
 
 
+def predecir_pose(pose_m, odom_m, odom):
+    """Mueve la ultima pose medida (dx, dy, dth_deg) con lo que se movio la odometria desde
+    entonces. Entre fotos (15 fps, y menos al girar: la imagen se mueve) el control ya no usa
+    una medida vieja: 01/12 el carrito seguia girando a tope con un rumbo de hace 0.5 s y
+    zigzagueaba hasta perder el tag."""
+    th_m = math.radians(pose_m[2])
+    r = th_m - odom_m[2]
+    dxo, dyo = odom[0] - odom_m[0], odom[1] - odom_m[1]
+    return (pose_m[0] + math.cos(r) * dxo - math.sin(r) * dyo,
+            pose_m[1] + math.sin(r) * dxo + math.cos(r) * dyo,
+            math.degrees(th_m + norm(odom[2] - odom_m[2])))
+
+
 class Tramos:
     """ACOPLE -> GIRO -> RECTA -> ACOPLE (siguiente dock) ... -> FIN | FALLA."""
 
@@ -93,6 +106,7 @@ class Tramos:
         self.t_llegada = 0.0                         # cuando empezo el acople de este dock
         self.post = []                               # medidas del tag en el pit (segunda medida)
         self.pose_pit = None                         # pose final medida en el pit (dx, dy, dth)
+        self.ult = None                              # (t, pose medida, odom) de la ultima foto con tag
 
     def _ir(self, estado, t):
         self.estado, self.t_estado = estado, t
@@ -114,6 +128,12 @@ class Tramos:
                 if len(self.desfase) >= 5:
                     th_odom += sorted(self.desfase)[len(self.desfase) // 2]
                 tag = fusionar(medida[3], medida[4], medida[5], th_odom)
+
+        if odom is not None and tag is not None:
+            self.ult = (t, tag, odom)
+        elif (odom is not None and self.ult is not None and t - self.ult[0] < 0.8
+              and self.estado == 'ACOPLE' and self.acople.estado == 'ACERCAR'):
+            tag = predecir_pose(self.ult[1], self.ult[2], odom)   # entre fotos: pose actualizada
 
         if self.estado == 'ACOPLE':
             v, w = self.acople.paso(t, tag)
@@ -214,6 +234,7 @@ class Tramos:
             recorrido = math.hypot(x - self.x0, y - self.y0)
             if tag is not None and -tag[0] < self.dist_acople:
                 self.acople = Acople()                 # el tag del dock siguiente ya se ve (< 1,0 m)
+                self.ult = (t, tag, odom)
                 self.t_llegada = t
                 self.acople.paso(t, tag)
                 self._ir('ACOPLE', t)
