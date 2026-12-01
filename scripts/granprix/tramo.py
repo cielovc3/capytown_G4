@@ -53,7 +53,7 @@ class Tramos:
 
     def __init__(self, dock_inicial=1, tramos=1, lado=2.0, v=0.10, w_giro=0.35, w_lento=0.15,
                  freno_giro=math.radians(4.5), acel=0.4, dist_acople=1.0, cd=1.0, ca=1.0,
-                 giro_extra=math.radians(2.0), pausa_giro=0.0):
+                 giro_extra=math.radians(0.0), pausa_giro=0.0):
         self.dock, self.restantes = dock_inicial, tramos
         self.lado, self.v, self.w_giro, self.w_lento = lado, v, w_giro, w_lento
         self.freno, self.acel, self.dist_acople = freno_giro, acel, dist_acople
@@ -67,10 +67,13 @@ class Tramos:
         self.yaw_eje = None          # direccion del eje del dock siguiente, en el marco de /odom
         self.ang_imu = None          # giro acumulado por el giroscopio (rad), lo suma imu()
         self.imu0 = None             # valor de ang_imu al empezar el giro
+        self.sesgo = 0.0             # rad/s que marca el giroscopio estando QUIETO (se resta)
+        self.muestras_sesgo = None   # lista mientras se mide el sesgo (robot quieto antes de girar)
+        self.t_sesgo = 1.5           # s quieto midiendo el sesgo antes de cada giro
         self.phi_obj = 0.0           # giro a hacer (rad), ya corregido por ca
         self.gyro_scale = 1.013      # el giroscopio marca ~1.3 % menos (25/11)
         self.freno_imu = math.radians(1.5)
-        self.giro_extra = giro_extra  # grados de mas en cada giro (01/12: tras el arreglo del freno, ~2)
+        self.giro_extra = giro_extra  # grados de mas en cada giro (0: con el sesgo restado ya no hace falta)
         self.pausa_giro = pausa_giro  # s quieto al terminar el giro (para medirlo a mano)
         self.yaw_giro0 = None         # yaw de odometria al empezar el giro
         self.desfase = []            # muestras de (angulo tag - angulo odometria) en el dock siguiente
@@ -117,6 +120,21 @@ class Tramos:
         x, y, yaw = odom
 
         if self.estado == 'GIRO':
+            if self.muestras_sesgo is not None:
+                # 1) Quieto 1.5 s: el giroscopio deberia marcar 0; lo que marque es SESGO y se resta.
+                #    (01/12: marcaba ~2 deg/s quieto -> en un giro de ~6 s sumaba ~12 deg de mas)
+                if t - self.t_estado < self.t_sesgo:
+                    return 0.0, 0.0
+                m = self.muestras_sesgo
+                self.muestras_sesgo = None
+                if len(m) >= 10 and max(abs(g) for g in m) < 0.08:
+                    self.sesgo = sum(m) / len(m)
+                self.registro[-1]['sesgo'] = math.degrees(self.sesgo)
+                self.imu0 = self.ang_imu
+                self.yaw_giro0 = yaw
+                self.yaw_ref = norm(yaw + self.phi_obj)
+                self.chk = None
+                self._ir('GIRO', t)
             falta = norm(self.yaw_ref - yaw)
             if self.ang_imu is not None and self.imu0 is not None:
                 # Giro medido DIRECTO con el giroscopio (como giro_imu_prueba.py: 10/10 giros,
@@ -180,8 +198,12 @@ class Tramos:
 
     def imu(self, gz, dt):
         """Suma el giro del giroscopio (rad/s * s). Lo llama el nodo con cada /imu."""
-        if 0.0 < dt <= 0.2 and math.isfinite(gz):
-            self.ang_imu = (self.ang_imu or 0.0) + gz * dt
+        if not math.isfinite(gz):
+            return
+        if self.muestras_sesgo is not None:
+            self.muestras_sesgo.append(gz)
+        if 0.0 < dt <= 0.2:
+            self.ang_imu = (self.ang_imu or 0.0) + (gz - self.sesgo) * dt
         elif self.ang_imu is None:
             self.ang_imu = 0.0
 
@@ -192,11 +214,12 @@ class Tramos:
         ex, ey = 0.0 - dx, self.lado - dy           # vector a la cruz siguiente, en el marco del dock
         self.phi = norm(math.atan2(ey, ex) - th)
         self.L = math.hypot(ex, ey)
-        # compensacion fija: se piden giro_extra grados de mas (90 -> 92)
+        # compensacion fija: se piden giro_extra grados de mas (por defecto 0)
         self.phi_obj = self.phi / self.ca + math.copysign(self.giro_extra, self.phi)
         self.yaw_ref = norm(odom[2] + self.phi_obj)
         self.yaw_giro0 = odom[2]
         self.imu0 = self.ang_imu
+        self.muestras_sesgo = []
         self.yaw_eje = norm(odom[2] - th + math.pi / 2)   # el dock siguiente esta girado 90 deg a la izquierda
         self.desfase = []
         self.registro[-1].update(phi=math.degrees(self.phi), L=self.L)
@@ -221,7 +244,7 @@ def main():
     node = Node('tramo')
     node.declare_parameter('dock_inicial', 1)
     node.declare_parameter('tramos', 1)
-    node.declare_parameter('giro_extra_deg', 2.0)   # grados de mas en cada giro
+    node.declare_parameter('giro_extra_deg', 0.0)   # grados de mas en cada giro
     node.declare_parameter('pausa_giro', 0.0)       # s quieto tras cada giro (para medirlo)
     pub = node.create_publisher(Twist, '/cmd_vel', 10)
     tr = Tramos(int(node.get_parameter('dock_inicial').value), int(node.get_parameter('tramos').value),
@@ -246,9 +269,15 @@ def main():
     imu_t = {'prev': None}
 
     def on_imu(m):
-        ahora = time.monotonic()          # hora de llegada: no depende del reloj del ESP32
-        dt = ahora - imu_t['prev'] if imu_t['prev'] is not None else 0.0
-        imu_t['prev'] = ahora
+        # dt con la hora del mensaje (como giro_imu_prueba.py); si es invalida, hora de llegada
+        ahora = time.monotonic()
+        sello = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
+        dt = 0.0
+        if imu_t['prev'] is not None:
+            dt = sello - imu_t['sello']
+            if not 0.0 < dt <= 0.2:
+                dt = ahora - imu_t['prev']
+        imu_t['prev'], imu_t['sello'] = ahora, sello
         tr.imu(m.angular_velocity.z, dt)
 
     def on_tag(m):
@@ -295,7 +324,7 @@ def main():
                   + (f" | giro {r['phi']:+.1f} deg, recta {r['L']:.2f} m" if 'phi' in r else ''))
             if 'pedido' in r:
                 g = lambda k: f"{r[k]:+.1f}" if k in r else '-'
-                print(f"      giro pedido {r['pedido']:+.1f} | giroscopio {g('gyro_fin')} al frenar, {g('gyro_quieto')} quieto"
+                print(f"      sesgo giroscopio {g('sesgo')} deg/s | giro pedido {r['pedido']:+.1f} | giroscopio {g('gyro_fin')} al frenar, {g('gyro_quieto')} quieto"
                       f" | odometria {g('odom_fin')} al frenar, {g('odom_quieto')} quieto")
         node.destroy_node()
         rclpy.try_shutdown()
