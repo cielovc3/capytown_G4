@@ -32,9 +32,9 @@ class CamaraApriltag(Node):
             ('calib', 'config/camara.yaml'), ('camara', 0), ('tamano_mm', 60.0),
             # 01/12 (carrito centrado y recto en la cruz, +-0.5 cm): media 13 lecturas dx=+1.5 cm,
             # dth=-5.0 deg, x_cam=0 => camara 13.4 cm delante del centro (no 12) y mirando recto
-            # (yaw 0.5, no 5.5). z_dock + c_f = 0.40 m (tag a 40 cm de la cruz). Servo s2 subido a -45.
+            # (yaw 0.5, no 5.5). z_dock + c_f = 0.40 m (tag a 40 cm de la cruz). Servo s2 = -55 (con el que se probo).
             ('c_f', 0.134), ('z_dock', 0.266), ('fps', 15.0), ('yaw_cam_deg', 0.5),
-            ('servo_s1', -42), ('servo_s2', -45),
+            ('servo_s1', -42), ('servo_s2', -55),
         ])
         gp = lambda n: self.get_parameter(n).value
         self.K, self.dist, self.ancho, self.alto = leer_camara(gp('calib'))
