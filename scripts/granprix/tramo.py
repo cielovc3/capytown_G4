@@ -52,7 +52,8 @@ class Tramos:
     """ACOPLE -> GIRO -> RECTA -> ACOPLE (siguiente dock) ... -> FIN | FALLA."""
 
     def __init__(self, dock_inicial=1, tramos=1, lado=2.0, v=0.10, w_giro=0.35, w_lento=0.15,
-                 freno_giro=math.radians(4.5), acel=0.4, dist_acople=1.0, cd=1.0, ca=1.0):
+                 freno_giro=math.radians(4.5), acel=0.4, dist_acople=1.0, cd=1.0, ca=1.0,
+                 giro_extra=math.radians(5.0)):
         self.dock, self.restantes = dock_inicial, tramos
         self.lado, self.v, self.w_giro, self.w_lento = lado, v, w_giro, w_lento
         self.freno, self.acel, self.dist_acople = freno_giro, acel, dist_acople
@@ -69,6 +70,7 @@ class Tramos:
         self.phi_obj = 0.0           # giro a hacer (rad), ya corregido por ca
         self.gyro_scale = 1.013      # el giroscopio marca ~1.3 % menos (25/11)
         self.freno_imu = math.radians(1.5)
+        self.giro_extra = giro_extra  # en la pista cada giro queda ~5 deg corto: se suman (01/12)
         self.desfase = []            # muestras de (angulo tag - angulo odometria) en el dock siguiente
         self.x0 = self.y0 = None
         self.chk = None                              # (t, yaw) para detectar giro sin avance
@@ -170,8 +172,9 @@ class Tramos:
         ex, ey = 0.0 - dx, self.lado - dy           # vector a la cruz siguiente, en el marco del dock
         self.phi = norm(math.atan2(ey, ex) - th)
         self.L = math.hypot(ex, ey)
-        self.yaw_ref = norm(odom[2] + self.phi / self.ca)
-        self.phi_obj = self.phi / self.ca
+        # compensacion fija: el giro real queda corto ~5 deg, asi que se pide 5 deg mas (90 -> 95)
+        self.phi_obj = self.phi / self.ca + math.copysign(self.giro_extra, self.phi)
+        self.yaw_ref = norm(odom[2] + self.phi_obj)
         self.imu0 = self.ang_imu
         self.yaw_eje = norm(odom[2] - th + math.pi / 2)   # el dock siguiente esta girado 90 deg a la izquierda
         self.desfase = []
@@ -197,8 +200,11 @@ def main():
     node = Node('tramo')
     node.declare_parameter('dock_inicial', 1)
     node.declare_parameter('tramos', 1)
+    node.declare_parameter('giro_extra_deg', 5.0)   # grados de mas en cada giro
     pub = node.create_publisher(Twist, '/cmd_vel', 10)
-    tr = Tramos(int(node.get_parameter('dock_inicial').value), int(node.get_parameter('tramos').value))
+    tr = Tramos(int(node.get_parameter('dock_inicial').value), int(node.get_parameter('tramos').value),
+                giro_extra=math.radians(float(node.get_parameter('giro_extra_deg').value)))
+    node.get_logger().info(f'giro_extra = {tr.giro_extra * 57.2958:.1f} deg por giro')
     os.makedirs('csv', exist_ok=True)
     ruta = time.strftime('csv/tramo_%Y%m%d_%H%M%S.csv')
     f = open(ruta, 'w', newline='')
