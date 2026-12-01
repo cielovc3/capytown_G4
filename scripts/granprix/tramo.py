@@ -33,6 +33,7 @@ def norm(a):
 
 D_TAG = 0.40     # m, del tag a la cruz del dock
 C_F = 0.12       # m, de la camara al centro del carrito
+YAW_CAM = math.radians(5.5)   # la camara mira 5.5 deg a la IZQUIERDA del eje (igual que camara_apriltag)
 
 
 def fusionar(dth_tag, z, x_cam, th_odom):
@@ -48,7 +49,10 @@ def fusionar(dth_tag, z, x_cam, th_odom):
     wt = clamp((0.6 - z) / 0.25, 0.0, 1.0)
     th = math.radians(wt * dth_tag + (1.0 - wt) * th_odom)
     r = math.hypot(x_cam, z)
-    a = th - math.atan2(x_cam, z)                 # direccion camara -> tag, en el marco del dock
+    # direccion camara -> tag, en el marco del dock. La camara mira YAW_CAM a la izquierda del
+    # carrito: sin sumarlo, a 1.3 m el tag parecia ~12 cm corrido (dy siempre +12..+30 cm al
+    # empezar el acople) y el carrito zigzagueaba para "corregir" un error que no existia.
+    a = th + YAW_CAM - math.atan2(x_cam, z)
     cx, cy = D_TAG - r * math.cos(a), -r * math.sin(a)
     return cx - C_F * math.cos(th), cy - C_F * math.sin(th), math.degrees(th)
 
@@ -283,13 +287,17 @@ def main():
     node.declare_parameter('giro_extra_deg', 0.0)   # grados de mas en cada giro
     node.declare_parameter('pausa_giro', 0.0)       # s quieto tras cada giro (para medirlo)
     node.declare_parameter('t_estacion', 3.0)       # s quieto en cada dock (estacion simulada)
+    node.declare_parameter('yaw_cam_deg', 5.5)      # MISMO valor que en camara_apriltag.py
     pub = node.create_publisher(Twist, '/cmd_vel', 10)
     tr = Tramos(int(node.get_parameter('dock_inicial').value), int(node.get_parameter('tramos').value),
                 giro_extra=math.radians(float(node.get_parameter('giro_extra_deg').value)),
                 pausa_giro=float(node.get_parameter('pausa_giro').value),
                 t_estacion=float(node.get_parameter('t_estacion').value),
                 pit=Pit(int(node.get_parameter('dock_inicial').value)))
-    node.get_logger().info(f'giro_extra = {tr.giro_extra * 57.2958:.1f} deg por giro')
+    global YAW_CAM
+    YAW_CAM = math.radians(float(node.get_parameter('yaw_cam_deg').value))
+    node.get_logger().info(f'giro_extra = {tr.giro_extra * 57.2958:.1f} deg por giro, '
+                           f'yaw_cam = {math.degrees(YAW_CAM):.1f} deg')
     os.makedirs('csv', exist_ok=True)
     ruta = time.strftime('csv/tramo_%Y%m%d_%H%M%S.csv')
     f = open(ruta, 'w', newline='')
