@@ -8,7 +8,9 @@ IZQUIERDA del carrito (D1 -> D2 -> D3 -> D4 -> D1). El tag del dock n tiene ID n
 
 Necesita corriendo: bringup (odometria hibrida) y camara_apriltag.py.
 Por cada dock imprime el error ANTES y DESPUES del acople, y el giro y la
-distancia planificados. Ctrl+C frena. CSV en csv/tramo_<fecha>.csv.
+distancia planificados. En cada dock hace el PIT (pit.py): reset de pose,
+recalibracion de cd y ca y una fila en csv/pits_<fecha>.csv.
+Ctrl+C frena. CSV en csv/tramo_<fecha>.csv.
 """
 import csv
 import math
@@ -18,6 +20,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from acople_tag import Acople  # noqa: E402
+from pit import Pit  # noqa: E402
 
 
 def clamp(v, lo, hi):
@@ -55,7 +58,7 @@ class Tramos:
 
     def __init__(self, dock_inicial=1, tramos=1, lado=2.0, v=0.10, w_giro=0.35, w_lento=0.15,
                  freno_giro=math.radians(4.5), acel=0.4, dist_acople=1.0, cd=1.0, ca=1.0,
-                 giro_extra=math.radians(0.0), pausa_giro=0.0):
+                 giro_extra=math.radians(0.0), pausa_giro=0.0, t_estacion=3.0, pit=None):
         self.dock, self.restantes = dock_inicial, tramos
         self.lado, self.v, self.w_giro, self.w_lento = lado, v, w_giro, w_lento
         self.freno, self.acel, self.dist_acople = freno_giro, acel, dist_acople
@@ -81,6 +84,11 @@ class Tramos:
         self.desfase = []            # muestras de (angulo tag - angulo odometria) en el dock siguiente
         self.x0 = self.y0 = None
         self.chk = None                              # (t, yaw) para detectar giro sin avance
+        self.pit = pit                               # logica del pit (pit.py): reset, cd/ca, pits.csv
+        self.t_estacion = t_estacion                 # s quieto en el dock (estacion simulada)
+        self.t_llegada = 0.0                         # cuando empezo el acople de este dock
+        self.post = []                               # medidas del tag en el pit (segunda medida)
+        self.pose_pit = None                         # pose final medida en el pit (dx, dy, dth)
 
     def _ir(self, estado, t):
         self.estado, self.t_estado = estado, t
@@ -108,10 +116,13 @@ class Tramos:
             if self.acople.estado == 'OK':
                 self.registro.append(dict(dock=self.dock, antes=self.acople.antes,
                                           despues=self.acople.despues, reintentos=self.acople.reintentos))
-                if self.restantes == 0 or odom is None:
-                    self.estado = 'FIN'
+                if odom is None:
+                    self.estado, self.motivo = 'FALLA', 'sin /odom al terminar el acople'
                     return 0.0, 0.0
-                self._planear(odom, t)
+                if self.pit is not None:
+                    self.pit.inicio(t, self.dock, odom, self.acople, self.t_llegada)   # error antes + RESET
+                self.post = []
+                self._ir('PIT', t)
                 return 0.0, 0.0
             if self.acople.estado == 'FALLA':
                 self.registro.append(dict(dock=self.dock, antes=self.acople.antes,
@@ -122,6 +133,24 @@ class Tramos:
         if odom is None:
             return 0.0, 0.0
         x, y, yaw = odom
+
+        if self.estado == 'PIT':
+            # Estacion SIMULADA: quieto t_estacion s (luego aqui ira la solicitud MQTT al brazo).
+            # En el ultimo segundo se junta la SEGUNDA medida del tag.
+            if tag is not None and t - self.t_estado >= self.t_estacion - 1.0:
+                self.post.append(tag)
+            if t - self.t_estado < self.t_estacion:
+                return 0.0, 0.0
+            if self.pit is not None:
+                self.pose_pit = self.pit.fin(t, odom, self.post, self.dock, self.acople.despues)
+                self.cd, self.ca = self.pit.cd, self.pit.ca           # escalas recalibradas
+            else:
+                self.pose_pit = self.acople.despues
+            if self.restantes == 0:
+                self.estado = 'FIN'
+                return 0.0, 0.0
+            self._planear(odom, t)
+            return 0.0, 0.0
 
         if self.estado == 'GIRO':
             if self.muestras_sesgo is not None:
@@ -180,10 +209,11 @@ class Tramos:
             recorrido = math.hypot(x - self.x0, y - self.y0)
             if tag is not None and -tag[0] < self.dist_acople:
                 self.acople = Acople()                 # el tag del dock siguiente ya se ve (< 1,0 m)
+                self.t_llegada = t
                 self.acople.paso(t, tag)
                 self._ir('ACOPLE', t)
                 return 0.0, 0.0
-            if recorrido > self.L / self.cd + 0.15:
+            if recorrido > self.L * self.cd + 0.15:
                 self.estado, self.motivo = 'FALLA', f'recorrio {recorrido:.2f} m sin ver el tag {self.dock}'
                 return 0.0, 0.0
             w = clamp(1.5 * norm(self.yaw_ref - yaw), -0.3, 0.3)    # mantiene el rumbo planificado
@@ -213,13 +243,14 @@ class Tramos:
 
     def _planear(self, odom, t):
         """Desde la pose medida en el dock actual hacia la cruz del siguiente (2 m a la izquierda)."""
-        dx, dy, dth = self.acople.despues
+        dx, dy, dth = self.pose_pit or self.acople.despues
         th = math.radians(dth)
         ex, ey = 0.0 - dx, self.lado - dy           # vector a la cruz siguiente, en el marco del dock
         self.phi = norm(math.atan2(ey, ex) - th)
         self.L = math.hypot(ex, ey)
         # compensacion fija: se piden giro_extra grados de mas (por defecto 0)
-        self.phi_obj = self.phi / self.ca + math.copysign(self.giro_extra, self.phi)
+        # ca = giro medido / giro real (pit.py): para girar phi de verdad, el sensor debe marcar phi*ca
+        self.phi_obj = self.phi * self.ca + math.copysign(self.giro_extra, self.phi)
         self.yaw_ref = norm(odom[2] + self.phi_obj)
         self.yaw_giro0 = odom[2]
         self.imu0 = self.ang_imu
@@ -250,10 +281,13 @@ def main():
     node.declare_parameter('tramos', 1)
     node.declare_parameter('giro_extra_deg', 0.0)   # grados de mas en cada giro
     node.declare_parameter('pausa_giro', 0.0)       # s quieto tras cada giro (para medirlo)
+    node.declare_parameter('t_estacion', 3.0)       # s quieto en cada dock (estacion simulada)
     pub = node.create_publisher(Twist, '/cmd_vel', 10)
     tr = Tramos(int(node.get_parameter('dock_inicial').value), int(node.get_parameter('tramos').value),
                 giro_extra=math.radians(float(node.get_parameter('giro_extra_deg').value)),
-                pausa_giro=float(node.get_parameter('pausa_giro').value))
+                pausa_giro=float(node.get_parameter('pausa_giro').value),
+                t_estacion=float(node.get_parameter('t_estacion').value),
+                pit=Pit(int(node.get_parameter('dock_inicial').value)))
     node.get_logger().info(f'giro_extra = {tr.giro_extra * 57.2958:.1f} deg por giro')
     os.makedirs('csv', exist_ok=True)
     ruta = time.strftime('csv/tramo_%Y%m%d_%H%M%S.csv')
@@ -330,6 +364,9 @@ def main():
                 g = lambda k: f"{r[k]:+.1f}" if k in r else '-'
                 print(f"      sesgo giroscopio {g('sesgo')} deg/s | giro pedido {r['pedido']:+.1f} | giroscopio {g('gyro_fin')} al frenar, {g('gyro_quieto')} quieto"
                       f" | odometria {g('odom_fin')} al frenar, {g('odom_quieto')} quieto")
+        print()
+        for linea in tr.pit.resumen():
+            print(linea)
         node.destroy_node()
         rclpy.try_shutdown()
 
