@@ -11,7 +11,8 @@ En cada dock, despues del acople fino:
   5. ESCALAS: entre este pit y el anterior se compara lo que midio la odometria con lo
      que paso de verdad (segun los tags):
         cd = distancia odometria / distancia real
-        ca = giro GIROSCOPIO / giro real   (los giros se ejecutan con el giroscopio)
+        ca = giro GIROSCOPIO / giro real   (los giros se ejecutan con el giroscopio),
+             medido sobre los ultimos 4 tramos (una vuelta): asi no lo engana un tag girado
      y se actualizan con filtro exponencial: c <- c + alfa * (c_obs - c).
   6. Una fila por pit en csv/pits_<fecha>.csv.
 """
@@ -63,6 +64,7 @@ class Pit:
         self.previo = None       # (pose odom, pose mapa) al cerrar el pit anterior (para escalas)
         self.vuelta = 0          # 0 = acople de salida; D2, D3, D4 y D1 de regreso son la vuelta 1
         self.dock_prev = None
+        self.giros = []          # (giro medido, giro real) de cada tramo, para ca por vuelta
         self.fila = None
         self.filas = []
         self.ruta = ruta or time.strftime('csv/pits_%Y%m%d_%H%M%S.csv')
@@ -116,20 +118,24 @@ class Pit:
             (pox, poy, poth), (pmx, pmy, pmth), giro_prev = self.previo
             d_odom = math.hypot(odom[0] - pox, odom[1] - poy)
             d_real = math.hypot(real[0] - pmx, real[1] - pmy)
-            g_real = norm(real[2] - pmth)
-            # 01/12: con la odometria, ca bajaba a 0.94 por las maniobras lentas del acople
-            # (las mide con ruedas) y achicaba los giros. El giro lo ejecuta el giroscopio:
-            # ca se mide con el mismo sensor que gira.
-            g_med = (giro - giro_prev) if (giro is not None and giro_prev is not None) \
-                else norm(odom[2] - poth)
             if d_real > 0.5:
                 f['cd_obs'] = d_odom / d_real
                 if RANGO_OBS[0] < f['cd_obs'] < RANGO_OBS[1]:
                     self.cd += self.alfa * (f['cd_obs'] - self.cd)
-            if abs(g_real) > math.radians(45):
-                f['ca_obs'] = g_med / g_real
-                if RANGO_OBS[0] < f['ca_obs'] < RANGO_OBS[1]:
-                    self.ca += self.alfa * (f['ca_obs'] - self.ca)
+            # ca por VUELTA COMPLETA (ventana de los ultimos 4 tramos): si un tag esta algo
+            # girado en la pared, un tramo parece "mas giro" y el siguiente "menos"; en 4 tramos
+            # se cancela (siempre suman 360 deg). 01/12: por tramo, ca bajaba a 0.96 y achicaba
+            # los giros ~4 deg -> llegaba 15-30 cm de costado y con reintentos.
+            g_med = (giro - giro_prev) if (giro is not None and giro_prev is not None) \
+                else norm(odom[2] - poth)
+            self.giros.append((g_med, norm(real[2] - pmth)))
+            if len(self.giros) >= 4:
+                med = sum(g[0] for g in self.giros[-4:])
+                real4 = sum(g[1] for g in self.giros[-4:])
+                if abs(real4) > math.radians(270):
+                    f['ca_obs'] = med / real4
+                    if RANGO_OBS[0] < f['ca_obs'] < RANGO_OBS[1]:
+                        self.ca += self.alfa * (f['ca_obs'] - self.ca)
         self.previo = (odom, real, giro)
         f.update(cd=self.cd, ca=self.ca)
         self.filas.append(f)
