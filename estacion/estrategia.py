@@ -26,6 +26,7 @@ TOL_POS_M, TOL_ANG_DEG = 0.10, 15.0               # algo más que el reto (4 cm,
 SUBIDA_MM = 50.0                                  # aproximación: 5 cm sobre cada punto
 TOL_PASO_MM = 25.0      # puntos de paso (arriba): basta pasar cerca
 TOL_FINO_MM = 10.0
+SOLTAR_FRAC = 0.85     # suelta el cubo un poco antes del fondo de la cuna (el cono lo centra)
 MAX_GIRO_BASE_DEG = 8.0  # corrección máxima de la base (J1) para la cuna      # cuna por coordenadas (el brazo se queda ~1 cm corto lejos de la base)
 
 
@@ -136,26 +137,44 @@ class EstrategiaDeCambio:
               + ('' if arr else '  [sin cuna_arriba: al salir puede arrastrar el cubo]'))
         return ang, arr
 
-    def _sobre_cuna(self, arr):
+    def _alto(self, j1):
+        """Brazo ESTIRADO hacia arriba, con la base girada a j1: así viaja sin chocar nada."""
+        q = self.b.angulos()
+        self.b.ir_angulos([j1, 0, 0, 0, 0, q[5]], self.vel, tolerancia=5)
+
+    def _ir_a_cuna(self, arr):
+        """Sube estirado donde está, gira SOLO la base hacia la cuna, y baja a 'cuna arriba'."""
+        self._alto(self.b.angulos()[0])
+        if arr:
+            self._alto(arr[0])
+            self.b.ir_angulos(arr, self.vel)
+
+    def _salir_de_cuna(self, arr):
+        """Sube a 'cuna arriba', se estira hacia arriba sin girar, y recién gira a HOME."""
         if arr:
             self.b.ir_angulos(arr, self.vel)
-        else:
-            self.b.home(self.vel)
+        self._alto(self.b.angulos()[0])
+        self.b.home(self.vel)
+
+    @staticmethod
+    def _cerca(arr, ang, f):
+        """Ángulos a una fracción f del camino de 'arriba' a la cuna (f=1: la cuna)."""
+        return [a + f * (b - a) for a, b in zip(arr, ang)] if arr else ang
 
     def _tomar_cuna(self, angs):
         ang, arr = angs
         self.b.abrir()
-        self._sobre_cuna(arr)
-        self.b.ir_angulos(ang, min(self.vel or 30, 20))   # el último tramo, lento y casi vertical
+        self._ir_a_cuna(arr)
+        self.b.ir_angulos(ang, min(self.vel or 30, 20))
         self.b.cerrar()
-        self._sobre_cuna(arr)
+        self._salir_de_cuna(arr)
 
     def _dejar_cuna(self, angs):
         ang, arr = angs
-        self._sobre_cuna(arr)
-        self.b.ir_angulos(ang, min(self.vel or 30, 20))
+        self._ir_a_cuna(arr)
+        self.b.ir_angulos(self._cerca(arr, ang, SOLTAR_FRAC), min(self.vel or 30, 20))  # 1-2 cm antes del fondo
         self.b.abrir()
-        self._sobre_cuna(arr)                             # sube recto antes de irse: no arrastra el cubo
+        self._salir_de_cuna(arr)
 
     # -------------------------------------------------------------- principal
     def cambiar(self, pose, pieza_trae):
