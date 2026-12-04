@@ -25,7 +25,7 @@ import time
 import paho.mqtt.client as mqtt
 
 from brazo import Brazo, BrazoSimulado
-from estrategia import PUNTOS_SIMULADOS, EstrategiaDeCambio
+from estrategia import PUNTOS_SIMULADOS, TRAE, EstrategiaDeCambio
 
 RAIZ = 'granprix'
 
@@ -40,6 +40,7 @@ def nuevo_cliente(nombre):
 class EstacionMQTT:
     def __init__(self, n, estrategia, broker, puerto=1883):
         self.n, self.e = n, estrategia
+        self.forzar, self.pieza_forzada = False, None   # prueba --rol: la pieza que "trae" según el rol
         self.t_estado = f'{RAIZ}/estacion/{n}/estado'
         self.turno = None              # equipo con turno (None = nadie)
         self.roja = False
@@ -112,7 +113,8 @@ class EstacionMQTT:
                 continue
             p = d.get('pose') or {}
             self._publicar_estado('CAMBIANDO')
-            r = self.e.cambiar((p.get('dx', 0.0), p.get('dy', 0.0), p.get('dth', 0.0)), d.get('pieza_trae'))
+            trae = self.pieza_forzada if self.forzar else d.get('pieza_trae')
+            r = self.e.cambiar((p.get('dx', 0.0), p.get('dy', 0.0), p.get('dth', 0.0)), trae)
             self._responder(equipo, r.ok, r.pieza_dejo if r.ok else None, r.t_cambio, r.error)
             self._publicar_estado('LISTA' if r.ok else 'ESPERANDO')
             self.e.despues()                 # vuelve a HOME y (E1) toma la próxima pieza
@@ -124,6 +126,9 @@ def main():
     ap.add_argument('--todas', action='store_true', help='las 4 estaciones simuladas en un solo proceso (pruebas)')
     ap.add_argument('--simuladas', type=int, nargs='+', choices=[1, 2, 3, 4],
                     help='estas estaciones simuladas en un solo proceso (ej. --simuladas 2 3 4)')
+    ap.add_argument('--rol', type=int, choices=[1, 2, 3, 4], default=None,
+                    help='PRUEBA: atiende el pit de --estacion pero se comporta como la estación ROL '
+                         '(ej. --estacion 1 --rol 2: en D1 hace de E2, quita A y pone B)')
     ap.add_argument('--broker', default='localhost')
     ap.add_argument('--puerto', type=int, default=1883)
     ap.add_argument('--simulado', action='store_true', help='sin brazo: BrazoSimulado (para probar)')
@@ -146,8 +151,13 @@ def main():
     if a.simulado:
         brazo.demora = 0.3      # ~5 s por cambio, parecido al real
         puntos = puntos or PUNTOS_SIMULADOS
-    e = EstrategiaDeCambio(brazo, a.estacion, puntos, velocidad=a.velocidad)
-    EstacionMQTT(a.estacion, e, a.broker, a.puerto).atender()
+    rol = a.rol or a.estacion
+    e = EstrategiaDeCambio(brazo, rol, puntos, velocidad=a.velocidad)
+    est = EstacionMQTT(a.estacion, e, a.broker, a.puerto)
+    if rol != a.estacion:
+        est.forzar, est.pieza_forzada = True, TRAE[rol]
+        print(f'[E{a.estacion}] PRUEBA: hace de E{rol} (supone que el carrito trae {TRAE[rol]})')
+    est.atender()
 
 
 if __name__ == '__main__':
