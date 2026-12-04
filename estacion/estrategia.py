@@ -26,7 +26,7 @@ TOL_POS_M, TOL_ANG_DEG = 0.10, 15.0               # algo más que el reto (4 cm,
 SUBIDA_MM = 50.0                                  # aproximación: 5 cm sobre cada punto
 TOL_PASO_MM = 25.0      # puntos de paso (arriba): basta pasar cerca
 TOL_FINO_MM = 10.0
-SOLTAR_FRAC = 0.85     # suelta el cubo un poco antes del fondo de la cuna (el cono lo centra)
+SOLTAR_FRAC = 0.6      # suelta el cubo un poco antes del fondo de la cuna (el cono lo centra)
 MAX_GIRO_BASE_DEG = 8.0  # corrección máxima de la base (J1) para la cuna      # cuna por coordenadas (el brazo se queda ~1 cm corto lejos de la base)
 
 
