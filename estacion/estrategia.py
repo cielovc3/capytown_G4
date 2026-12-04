@@ -63,6 +63,7 @@ class EstrategiaDeCambio:
         self.cal = self.p.get('calibracion', {'phi_deg': 0.0, 'signo_giro': 1})
         self.i_almacen = 0          # siguiente pieza del almacén (bandeja con varias)
         self.i_deposito = 0
+        self.pendiente_deposito = False   # E4: pieza en la pinza aún por depositar
         self.en_mano = False        # E1: ya tiene la pieza nueva en la pinza (pre-agarre)
 
     # ------------------------------------------------------------------ util
@@ -204,7 +205,7 @@ class EstrategiaDeCambio:
         self._ir_a_cuna(arr)
         self.b.ir_angulos(ang, min(self.vel or 30, 20))
         self.b.cerrar()
-        self._salir_de_cuna(arr)
+        self._salir_de_cuna(arr, a_home=False)            # sigue estirado: directo al depósito
 
     def _dejar_cuna(self, angs, a_home=True):
         ang, arr = self._alinear_pinza(*angs)
@@ -229,15 +230,25 @@ class EstrategiaDeCambio:
         self.b.abrir()
         self.b.ir_angulos(arr, self.vel)
         self._alto(q[0])
-        self.b.home(self.vel)
+        if LLEVA[self.n]:
+            self.b.home(self.vel)                         # el almacén se toma desde HOME (coordenadas)
 
     # ------------------------------------------------ PRE-AGARRE (04/12, pit <= 10 s)
     # E1 toma la pieza del almacén ANTES de que llegue el carrito y espera estirada hacia
     # arriba, ya girada hacia la cuna. En el pit solo baja, suelta y sube.
     def preparar(self):
-        if TRAE[self.n] is not None or not LLEVA[self.n] or self.en_mano:
-            return
         cu = self.p.get('puntos', {}).get('cuna', {})
+        if TRAE[self.n] is not None:                     # E2-E4: espera estirada sobre la cuna, pinza abierta
+            if cu.get('angulos'):
+                try:
+                    self.b.abrir()
+                    self._alto(cu['angulos'][0])
+                    print(f'  E{self.n}: esperando al carrito sobre la cuna')
+                except Exception as e:                   # noqa: BLE001
+                    print(f'  E{self.n}: no pude esperar sobre la cuna ({e})')
+            return
+        if not LLEVA[self.n] or self.en_mano:
+            return
         if not cu.get('angulos') or 'almacen' not in self.p.get('puntos', {}):
             return
         try:
@@ -254,9 +265,20 @@ class EstrategiaDeCambio:
             except Exception:                                # noqa: BLE001
                 pass
 
+    def _al_deposito(self):
+        dep = self._punto('deposito', self.i_deposito)
+        if isinstance(dep, dict) and dep.get('angulos'):
+            self._dejar_por_angulos(dep)
+        else:
+            self._dejar(dep)
+        self.i_deposito += 1
+
     def despues(self):
         """Tras responder al carrito: vuelve a HOME y deja lista la próxima pieza."""
         try:
+            if self.pendiente_deposito:                      # E4: deja en el depósito la pieza que quitó
+                self.pendiente_deposito = False
+                self._al_deposito()
             self.b.home(self.vel)
         except Exception as e:                               # noqa: BLE001
             print(f'  E{self.n}: no pude volver a HOME: {e}')
@@ -282,12 +304,10 @@ class EstrategiaDeCambio:
         try:
             if esperada:                                     # 1) retira la pieza del carrito
                 self._tomar_cuna(ang) if ang else self._tomar(cuna)
-                dep = self._punto('deposito', self.i_deposito)
-                if isinstance(dep, dict) and dep.get('angulos'):
-                    self._dejar_por_angulos(dep)
+                if LLEVA[self.n] or not ang:
+                    self._al_deposito()
                 else:
-                    self._dejar(dep)
-                self.i_deposito += 1
+                    self.pendiente_deposito = True           # E4: el carrito se va YA; deposita después
             if LLEVA[self.n]:                                # 2) coloca la pieza nueva
                 if not self.en_mano:
                     self._tomar(self._punto('almacen', self.i_almacen))
@@ -298,7 +318,7 @@ class EstrategiaDeCambio:
                 else:
                     self._dejar(cuna)
                     self.b.home(self.vel)
-            else:
+            elif not self.pendiente_deposito:
                 self.b.home(self.vel)
         except Exception as e:                               # noqa: BLE001 -- nunca dejar el brazo a medias
             self.en_mano = False
