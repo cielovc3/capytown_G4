@@ -24,7 +24,7 @@ import time
 
 from brazo import Brazo, FalloBrazo
 from estrategia import LLEVA, TRAE
-from geometria import calibrar_phi
+from geometria import calibrar_phi, desplazamiento_brazo
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 PASO_MAX = 30.0          # mm o grados por comando de teclado
@@ -135,7 +135,7 @@ def ensenar_a_mano(b, que, agarre=True):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--estacion', type=int, required=True, choices=[1, 2, 3, 4])
-    ap.add_argument('--solo', default='', help='home, almacen, deposito, calibrar, cuna_arriba')
+    ap.add_argument('--solo', default='', help='home, almacen, deposito, calibrar, cuna, cuna_arriba')
     ap.add_argument('--puerto', default=None, help='por defecto el primer /dev/ttyUSB*')
     args = ap.parse_args()
     n = args.estacion
@@ -190,6 +190,27 @@ def main():
                                    'pose2': list(pose1), 'coords_pose2': c1['coords']}
         datos['calibracion'] = {'phi_deg': round(phi, 2), 'escala': round(escala, 3), 'signo_giro': 1}
         guardar(n, datos)
+
+    if solo == 'cuna':
+        # 04/12: con el carrito ACOPLADO SOLO (tramo.py, tramos:=0). La pose DESPUES de tramo.py
+        # es confiable (el ángulo sale de la odometría). Se enseña el punto exacto de SOLTAR.
+        pose = leer_pose('acoplado (DESPUES de tramo.py, pasado a metros: cm/100)')
+        cal = datos.get('calibracion') or {}
+        if not (0.8 <= cal.get('escala', 0) <= 1.2) or abs(cal.get('phi_deg', 99)) > 30:
+            cal = {'phi_deg': 2.79, 'escala': 0.947, 'signo_giro': 1}   # 1a calibración (empuje recto)
+            datos['calibracion'] = cal
+        c = ensenar_a_mano(b, 'la cuna, con un cubo puesto ADENTRO: pinza ABIERTA y vertical, centrada, '
+                              'con la punta de los dedos rodeando solo el BORDE DE ARRIBA del cubo', agarre=False)
+        ax, ay = desplazamiento_brazo(pose[0], pose[1], pose[2], cal['phi_deg'])
+        nominal = list(c['coords'])
+        nominal[0] -= ax
+        nominal[1] -= ay
+        nominal[5] -= cal.get('signo_giro', 1) * pose[2]
+        datos['puntos']['cuna'] = {'coords': nominal, 'angulos': c['angulos'],
+                                   'pose1': list(pose), 'coords_pose1': c['coords']}
+        guardar(n, datos)
+        b.home()
+        solo = 'cuna_arriba'                         # y enseguida el punto de arriba
 
     if solo in ('', 'cuna_arriba') and preguntar('CUNA ARRIBA: carrito en la cruz. ¿Enseño el punto ~5 cm SOBRE la cuna?'):
         p = ensenar_a_mano(b, 'unos 5 cm SOBRE la cuna, pinza ABIERTA y vertical (sin cubo)', agarre=False)

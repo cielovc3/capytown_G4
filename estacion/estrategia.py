@@ -26,7 +26,7 @@ TOL_POS_M, TOL_ANG_DEG = 0.10, 15.0               # algo más que el reto (4 cm,
 SUBIDA_MM = 50.0                                  # aproximación: 5 cm sobre cada punto
 TOL_PASO_MM = 25.0      # puntos de paso (arriba): basta pasar cerca
 TOL_FINO_MM = 10.0
-SOLTAR_FRAC = 0.6      # suelta el cubo un poco antes del fondo de la cuna (el cono lo centra)
+SOLTAR_FRAC = 1.0      # suelta el cubo un poco antes del fondo de la cuna (el cono lo centra)
 MAX_GIRO_BASE_DEG = 8.0  # corrección máxima de la base (J1) para la cuna      # cuna por coordenadas (el brazo se queda ~1 cm corto lejos de la base)
 
 
@@ -161,8 +161,18 @@ class EstrategiaDeCambio:
         """Ángulos a una fracción f del camino de 'arriba' a la cuna (f=1: la cuna)."""
         return [a + f * (b - a) for a, b in zip(arr, ang)] if arr else ang
 
+    def _alinear_pinza(self, ang, arr):
+        """La pinza es simétrica: girarla 180° da el mismo agarre. Elige la versión del
+        giro de la muñeca (J6) más cercana a la actual, para que no dé media vuelta."""
+        ref = self.b.angulos()[5]
+        base = (arr or ang)[5]
+        k = min((k for k in (-180, 0, 180) if abs(base + k) <= 165),
+                key=lambda k: abs(base + k - ref), default=0)
+        mover = lambda q: None if q is None else list(q[:5]) + [q[5] + k]   # noqa: E731
+        return mover(ang), mover(arr)
+
     def _tomar_cuna(self, angs):
-        ang, arr = angs
+        ang, arr = self._alinear_pinza(*angs)
         self.b.abrir()
         self._ir_a_cuna(arr)
         self.b.ir_angulos(ang, min(self.vel or 30, 20))
@@ -170,7 +180,7 @@ class EstrategiaDeCambio:
         self._salir_de_cuna(arr)
 
     def _dejar_cuna(self, angs):
-        ang, arr = angs
+        ang, arr = self._alinear_pinza(*angs)
         self._ir_a_cuna(arr)
         self.b.ir_angulos(self._cerca(arr, ang, SOLTAR_FRAC), min(self.vel or 30, 20))  # 1-2 cm antes del fondo
         self.b.abrir()
