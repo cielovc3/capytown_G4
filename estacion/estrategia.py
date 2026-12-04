@@ -25,9 +25,10 @@ LLEVA = {1: 'A', 2: 'B', 3: 'C', 4: None}         # lo que debe salir en la cuna
 TOL_POS_M, TOL_ANG_DEG = 0.10, 15.0               # algo más que el reto (4 cm, 6°): el brazo compensa
 SUBIDA_MM = 50.0                                  # aproximación: 5 cm sobre cada punto
 TOL_PASO_MM = 25.0      # puntos de paso (arriba): basta pasar cerca
-TOL_FINO_MM = 10.0
+TOL_FINO_MM = 10.0      # cuna por coordenadas (el brazo se queda ~1 cm corto lejos de la base)
 SOLTAR_FRAC = 1.0      # suelta el cubo un poco antes del fondo de la cuna (el cono lo centra)
-MAX_GIRO_BASE_DEG = 8.0  # corrección máxima de la base (J1) para la cuna      # cuna por coordenadas (el brazo se queda ~1 cm corto lejos de la base)
+MAX_GIRO_BASE_DEG = 8.0  # corrección máxima de la base (J1) para la cuna
+TOL_PASO_DEG = 10.0    # puntos de paso (estirado / arriba): basta pasar cerca, no esperar a clavarlo
 
 
 @dataclass
@@ -167,19 +168,19 @@ class EstrategiaDeCambio:
     def _alto(self, j1):
         """Brazo ESTIRADO hacia arriba, con la base girada a j1: así viaja sin chocar nada."""
         q = self.b.angulos()
-        self.b.ir_angulos([j1, 0, 0, 0, 0, q[5]], self.vel, tolerancia=5)
+        self.b.ir_angulos([j1, 0, 0, 0, 0, q[5]], self.vel, tolerancia=TOL_PASO_DEG)
 
     def _ir_a_cuna(self, arr):
         """Sube estirado donde está, gira SOLO la base hacia la cuna, y baja a 'cuna arriba'."""
         self._alto(self.b.angulos()[0])
         if arr:
             self._alto(arr[0])
-            self.b.ir_angulos(arr, self.vel)
+            self.b.ir_angulos(arr, self.vel, tolerancia=TOL_PASO_DEG)
 
     def _salir_de_cuna(self, arr, a_home=True):
         """Sube a 'cuna arriba', se estira hacia arriba sin girar, y recién gira a HOME."""
         if arr:
-            self.b.ir_angulos(arr, self.vel)
+            self.b.ir_angulos(arr, self.vel, tolerancia=TOL_PASO_DEG)
         self._alto(self.b.angulos()[0])
         if a_home:
             self.b.home(self.vel)
@@ -225,10 +226,10 @@ class EstrategiaDeCambio:
         arr = [a + self.FRAC_ARRIBA * (b - a) for a, b in zip(q, alto)]   # algo más arriba, mismo plano
         self._alto(self.b.angulos()[0])
         self._alto(q[0])
-        self.b.ir_angulos(arr, self.vel)
+        self.b.ir_angulos(arr, self.vel, tolerancia=TOL_PASO_DEG)
         self.b.ir_angulos(q, min(self.vel or 30, 25))
         self.b.abrir()
-        self.b.ir_angulos(arr, self.vel)
+        self.b.ir_angulos(arr, self.vel, tolerancia=TOL_PASO_DEG)
         self._alto(q[0])
         if LLEVA[self.n]:
             self.b.home(self.vel)                         # el almacén se toma desde HOME (coordenadas)
