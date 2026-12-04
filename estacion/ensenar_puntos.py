@@ -136,7 +136,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--estacion', type=int, required=True, choices=[1, 2, 3, 4])
     ap.add_argument('--solo', default='', help='home, almacen, deposito, calibrar')
-    ap.add_argument('--puerto', default='/dev/ttyUSB0')
+    ap.add_argument('--puerto', default=None, help='por defecto el primer /dev/ttyUSB*')
     args = ap.parse_args()
     n = args.estacion
     datos = cargar(n)

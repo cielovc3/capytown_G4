@@ -8,6 +8,7 @@ Reutiliza del parcial (Gran_Reto_JetCobot_PARCIAL):
 
 BrazoSimulado tiene la misma interfaz y solo imprime: sirve para probar sin el brazo.
 """
+import glob
 import math
 import subprocess
 import time
@@ -26,7 +27,13 @@ def _dist3(a, b):
 
 
 class Brazo:
-    def __init__(self, puerto='/dev/ttyUSB0', baudios=1000000, velocidad=30):
+    def __init__(self, puerto=None, baudios=1000000, velocidad=30):
+        if not puerto:                         # cada Jetson puede tenerlo en USB0 o USB1
+            puertos = sorted(glob.glob('/dev/ttyUSB*'))
+            if not puertos:
+                raise FalloBrazo('no hay /dev/ttyUSB*: revisa el cable USB del brazo')
+            puerto = puertos[0]
+        print(f'Brazo en {puerto}')
         ocupado = subprocess.run(['fuser', puerto], capture_output=True, text=True).stdout.strip()
         if ocupado:
             raise FalloBrazo(f'{puerto} lo usa el PID {ocupado}: corre ~/apagar_todo.sh, '
@@ -131,6 +138,7 @@ class BrazoSimulado:
         self._c = [150.0, 0.0, 250.0, -180.0, 0.0, -45.0]
         self._q = list(HOME_ANGULOS)
         self.registro = []
+        self.demora = 0.0            # s por movimiento (para que la simulación tarde como el real)
 
     def angulos(self):
         return list(self._q)
@@ -139,11 +147,13 @@ class BrazoSimulado:
         return list(self._c)
 
     def ir_angulos(self, angulos, vel=None, **k):
+        time.sleep(self.demora)
         self._q = list(angulos)
         self.registro.append(('angulos', [round(a, 1) for a in angulos]))
         return self._q
 
     def ir_coords(self, coords, vel=None, lineal=False, **k):
+        time.sleep(self.demora)
         self._c = list(coords)
         self.registro.append(('lineal' if lineal else 'coords', [round(c, 1) for c in coords]))
         return self._c

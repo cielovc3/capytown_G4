@@ -34,6 +34,15 @@ class ResultadoCambio:
     error: Optional[str] = None
 
 
+PUNTOS_SIMULADOS = {      # para probar sin brazo ni puntos enseñados (BrazoSimulado)
+    'puntos': {'home': {'coords': [0, -150, 300, 180, 0, -45]},
+               'cuna': {'coords': [0, -180, 120, 180, 0, -45]},
+               'almacen': [{'coords': [150, 100, 80, 180, 0, -45]}],
+               'deposito': [{'coords': [150, -100, 80, 180, 0, -45]}]},
+    'calibracion': {'phi_deg': -90.0, 'signo_giro': 1},
+}
+
+
 class EstrategiaDeCambio:
     def __init__(self, brazo, estacion, archivo_puntos=None, velocidad=None):
         if estacion not in TRAE:
@@ -41,9 +50,12 @@ class EstrategiaDeCambio:
         self.b = brazo
         self.n = estacion
         self.vel = velocidad
-        ruta = archivo_puntos or os.path.join(os.path.dirname(os.path.abspath(__file__)), f'puntos_E{estacion}.json')
-        with open(ruta, encoding='utf-8') as f:
-            self.p = json.load(f)
+        if isinstance(archivo_puntos, dict):          # puntos ya cargados (p. ej. simulación)
+            self.p = archivo_puntos
+        else:
+            ruta = archivo_puntos or os.path.join(os.path.dirname(os.path.abspath(__file__)), f'puntos_E{estacion}.json')
+            with open(ruta, encoding='utf-8') as f:
+                self.p = json.load(f)
         self.cal = self.p.get('calibracion', {'phi_deg': 0.0, 'signo_giro': 1})
         self.i_almacen = 0          # siguiente pieza del almacén (bandeja con varias)
         self.i_deposito = 0

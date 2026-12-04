@@ -19,11 +19,12 @@ def main():
     ap.add_argument('--pose', type=float, nargs=3, default=[0.0, 0.0, 0.0], metavar=('DX', 'DY', 'DTH'))
     ap.add_argument('--pieza', default=None, help='pieza que trae el carrito (A, B, C). Por defecto la esperada.')
     ap.add_argument('--velocidad', type=int, default=30)
+    ap.add_argument('--puerto_brazo', default=None, help='por defecto el primer /dev/ttyUSB*')
     ap.add_argument('--simulado', action='store_true')
     ap.add_argument('--puntos', default=None, help='archivo de puntos (por defecto puntos_E<n>.json)')
     args = ap.parse_args()
 
-    b = BrazoSimulado() if args.simulado else Brazo(velocidad=args.velocidad)
+    b = BrazoSimulado() if args.simulado else Brazo(args.puerto_brazo, velocidad=args.velocidad)
     e = EstrategiaDeCambio(b, args.estacion, args.puntos, velocidad=args.velocidad)
     pieza = args.pieza if args.pieza is not None else TRAE[args.estacion]
     r = e.cambiar(tuple(args.pose), pieza)
