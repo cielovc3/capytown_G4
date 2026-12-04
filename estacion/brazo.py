@@ -104,11 +104,11 @@ class Brazo:
         return max(5, min(int(vel or self.vel), VEL_MAX))
 
     # --- pinza y seguridad ---------------------------------------------------
-    def abrir(self, espera=0.5):
+    def abrir(self, espera=0.8):
         self.mc.set_gripper_value(PINZA_ABIERTA, 50)
         time.sleep(espera)
 
-    def cerrar(self, espera=0.6):
+    def cerrar(self, espera=0.8):
         self.mc.set_gripper_value(PINZA_CERRADA, 50)
         time.sleep(espera)
 
@@ -126,7 +126,7 @@ class Brazo:
         self.mc.power_on()
         time.sleep(1.0)
 
-    def home(self, vel=None, tolerancia=6.0):
+    def home(self, vel=None, tolerancia=3.0):
         return self.ir_angulos(HOME_ANGULOS, vel, tolerancia=tolerancia)
 
 
@@ -173,5 +173,5 @@ class BrazoSimulado:
     def bloquear(self):
         pass
 
-    def home(self, vel=None, tolerancia=6.0):
+    def home(self, vel=None, tolerancia=3.0):
         return self.ir_angulos(HOME_ANGULOS, vel, tolerancia=tolerancia)

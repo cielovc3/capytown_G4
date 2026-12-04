@@ -28,7 +28,7 @@ TOL_PASO_MM = 25.0      # puntos de paso (arriba): basta pasar cerca
 TOL_FINO_MM = 10.0      # cuna por coordenadas (el brazo se queda ~1 cm corto lejos de la base)
 SOLTAR_FRAC = 1.0      # suelta el cubo un poco antes del fondo de la cuna (el cono lo centra)
 MAX_GIRO_BASE_DEG = 8.0  # corrección máxima de la base (J1) para la cuna
-TOL_PASO_DEG = 10.0    # puntos de paso (estirado / arriba): basta pasar cerca, no esperar a clavarlo
+TOL_PASO_DEG = 3.0     # puntos de paso (estirado / arriba): basta pasar cerca, no esperar a clavarlo
 
 
 @dataclass
