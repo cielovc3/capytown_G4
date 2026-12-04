@@ -26,7 +26,9 @@ TOL_POS_M, TOL_ANG_DEG = 0.10, 15.0               # algo más que el reto (4 cm,
 SUBIDA_MM = 50.0                                  # aproximación: 5 cm sobre cada punto
 TOL_PASO_MM = 25.0      # puntos de paso (arriba): basta pasar cerca
 TOL_FINO_MM = 10.0      # cuna por coordenadas (el brazo se queda ~1 cm corto lejos de la base)
-SOLTAR_FRAC = 1.0      # suelta el cubo un poco antes del fondo de la cuna (el cono lo centra)
+TOMAR_FRAC = 1.0       # al TOMAR de la cuna: fracción del camino 'arriba'->cuna (<1 = se queda antes)
+SOLTAR_FRAC = 0.6      # suelta el cubo un poco antes del fondo de la cuna (el cono lo centra)
+AJUSTE_BASE_DEG = 0.0   # corrimiento fijo de la base en la cuna: + o - para ir más adelante/atrás
 MAX_GIRO_BASE_DEG = 8.0  # corrección máxima de la base (J1) para la cuna
 TOL_PASO_DEG = 3.0     # puntos de paso (estirado / arriba): basta pasar cerca, no esperar a clavarlo
 
@@ -158,9 +160,9 @@ class EstrategiaDeCambio:
         d1 = math.degrees(math.atan2(obj[1], obj[0]) - math.atan2(ref[1], ref[0]))
         d1 = (d1 + 180) % 360 - 180
         d1 = max(-MAX_GIRO_BASE_DEG, min(MAX_GIRO_BASE_DEG, d1))
-        ang_a[0] += d1
+        ang_a[0] += d1 + AJUSTE_BASE_DEG
         if arr_a:
-            arr_a[0] += d1
+            arr_a[0] += d1 + AJUSTE_BASE_DEG
         print(f'  cuna: base {d1:+.1f}° (radial {math.hypot(*obj[:2]) - math.hypot(*ref[:2]):+.0f} mm sin corregir)'
               + ('' if arr_a else '  [sin cuna_arriba: al salir puede arrastrar el cubo]'))
         return ang_a, arr_a
@@ -204,7 +206,7 @@ class EstrategiaDeCambio:
         ang, arr = self._alinear_pinza(*angs)
         self.b.abrir()
         self._ir_a_cuna(arr)
-        self.b.ir_angulos(ang, min(self.vel or 30, 20))
+        self.b.ir_angulos(self._cerca(arr, ang, TOMAR_FRAC), min(self.vel or 30, 20))
         self.b.cerrar()
         self._salir_de_cuna(arr, a_home=False)            # sigue estirado: directo al depósito
 
