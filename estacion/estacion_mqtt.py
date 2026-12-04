@@ -120,6 +120,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--estacion', type=int, choices=[1, 2, 3, 4])
     ap.add_argument('--todas', action='store_true', help='las 4 estaciones simuladas en un solo proceso (pruebas)')
+    ap.add_argument('--simuladas', type=int, nargs='+', choices=[1, 2, 3, 4],
+                    help='estas estaciones simuladas en un solo proceso (ej. --simuladas 2 3 4)')
     ap.add_argument('--broker', default='localhost')
     ap.add_argument('--puerto', type=int, default=1883)
     ap.add_argument('--simulado', action='store_true', help='sin brazo: BrazoSimulado (para probar)')
@@ -127,8 +129,8 @@ def main():
     ap.add_argument('--velocidad', type=int, default=30)
     ap.add_argument('--puerto_brazo', default=None, help='por defecto el primer /dev/ttyUSB*')
     a = ap.parse_args()
-    if a.todas:                      # E1..E4 simuladas, cada una en su hilo
-        for n in (1, 2, 3, 4):
+    if a.todas or a.simuladas:       # simuladas, cada una en su hilo
+        for n in (a.simuladas or (1, 2, 3, 4)):
             b = BrazoSimulado()
             b.demora = 0.3
             est = EstacionMQTT(n, EstrategiaDeCambio(b, n, a.puntos or PUNTOS_SIMULADOS), a.broker, a.puerto)

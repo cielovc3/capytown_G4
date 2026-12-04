@@ -33,7 +33,7 @@ def norm(a):
 
 D_TAG = 0.40     # m, del tag a la cruz del dock
 C_F = 0.134      # m, de la camara al centro del carrito (medido 01/12)
-T_ESPERA_ESTACION = 25.0   # s maximo esperando el resultado de una estacion
+T_ESPERA_ESTACION = 45.0   # s maximo esperando el resultado de una estacion
 YAW_CAM = math.radians(0.5)   # cuanto mira la camara a la IZQUIERDA del eje (igual que camara_apriltag)
 
 
