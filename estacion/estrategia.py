@@ -118,24 +118,49 @@ class EstrategiaDeCambio:
     # En la zona de la cuna el brazo rechaza los movimientos por coordenadas (ni se mueve),
     # así que se va con los ángulos enseñados y se compensa la pose del carrito girando la
     # base (J1): el desvío del carrito corre la cuna casi de costado respecto al brazo.
+    @staticmethod
+    def _j6_cerca(q, ref):
+        """Misma pose con la muñeca girada ±180° si así queda más cerca de ref (pinza simétrica)."""
+        q = list(q)
+        k = min((-180, 0, 180), key=lambda k: abs(q[5] + k - ref))
+        q[5] += k
+        return q
+
     def _cuna_angulos(self, pose):
         cu = self.p['puntos']['cuna']
         if not cu.get('angulos') or not cu.get('coords_pose1'):
             return None                                  # puntos viejos/simulados: por coordenadas
-        ref = cu['coords_pose1']                         # donde estaba la cuna al enseñar sus ángulos
-        obj = punto_cuna(cu['coords'], pose, self.cal)   # donde está ahora
+        dx, dy, dth = pose
+        ang_a = list(cu['angulos'])
+        arr = self.p['puntos'].get('cuna_arriba')
+        arr_a = list(arr['angulos']) if arr and arr.get('angulos') else None
+        pose_ref = list(cu['pose1'])
+        b = self.p['puntos'].get('cuna_b')               # 2a muestra con el carrito más a un lado
+        if b and abs(b['pose'][1] - pose_ref[1]) > 0.015:
+            # 04/12: el corrimiento LATERAL del carrito acerca/aleja la cuna del brazo y girar la
+            # base no lo corrige. Se enseñan 2 muestras (lado distinto) y se interpolan los ÁNGULOS.
+            f = (dy - pose_ref[1]) / (b['pose'][1] - pose_ref[1])
+            f = max(-0.5, min(1.5, f))
+            ang_b = self._j6_cerca(b['angulos'], ang_a[5])
+            ang_a = [x + f * (y - x) for x, y in zip(ang_a, ang_b)]
+            if arr_a and b.get('arriba'):
+                arr_b = self._j6_cerca(b['arriba'], arr_a[5])
+                arr_a = [x + f * (y - x) for x, y in zip(arr_a, arr_b)]
+            pose_ref = [pose_ref[0] + f * (b['pose'][0] - pose_ref[0]), dy,
+                        pose_ref[2] + f * (b['pose'][2] - pose_ref[2])]
+            print(f'  cuna: interpolo entre las 2 muestras (f={f:.2f})')
+        # lo que queda (adelante/atrás y giro) se corrige girando la base
+        ref = punto_cuna(cu['coords'], pose_ref, self.cal)
+        obj = punto_cuna(cu['coords'], (dx, dy, dth), self.cal)
         d1 = math.degrees(math.atan2(obj[1], obj[0]) - math.atan2(ref[1], ref[0]))
         d1 = (d1 + 180) % 360 - 180
         d1 = max(-MAX_GIRO_BASE_DEG, min(MAX_GIRO_BASE_DEG, d1))
-        ang = list(cu['angulos'])
-        ang[0] += d1
-        arr = self.p['puntos'].get('cuna_arriba')        # punto ~5 cm sobre la cuna (ángulos)
-        arr = list(arr['angulos']) if arr and arr.get('angulos') else None
-        if arr:
-            arr[0] += d1
+        ang_a[0] += d1
+        if arr_a:
+            arr_a[0] += d1
         print(f'  cuna: base {d1:+.1f}° (radial {math.hypot(*obj[:2]) - math.hypot(*ref[:2]):+.0f} mm sin corregir)'
-              + ('' if arr else '  [sin cuna_arriba: al salir puede arrastrar el cubo]'))
-        return ang, arr
+              + ('' if arr_a else '  [sin cuna_arriba: al salir puede arrastrar el cubo]'))
+        return ang_a, arr_a
 
     def _alto(self, j1):
         """Brazo ESTIRADO hacia arriba, con la base girada a j1: así viaja sin chocar nada."""

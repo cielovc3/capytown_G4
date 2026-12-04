@@ -135,7 +135,7 @@ def ensenar_a_mano(b, que, agarre=True):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--estacion', type=int, required=True, choices=[1, 2, 3, 4])
-    ap.add_argument('--solo', default='', help='home, almacen, deposito, calibrar, cuna, cuna_arriba')
+    ap.add_argument('--solo', default='', help='home, almacen, deposito, calibrar, cuna, cuna2, cuna_arriba')
     ap.add_argument('--puerto', default=None, help='por defecto el primer /dev/ttyUSB*')
     args = ap.parse_args()
     n = args.estacion
@@ -211,6 +211,20 @@ def main():
         guardar(n, datos)
         b.home()
         solo = 'cuna_arriba'                         # y enseguida el punto de arriba
+
+    if solo == 'cuna2':
+        # 2a muestra de la cuna con el carrito acoplado MÁS A UN LADO que la 1a (>= 2 cm de diferencia en dy)
+        pose = leer_pose('acoplado, 2a muestra (DESPUES de tramo.py, en metros)')
+        c = ensenar_a_mano(b, 'la cuna, con un cubo ADENTRO: pinza ABIERTA y vertical, centrada, '
+                              'con la punta de los dedos rodeando solo el BORDE DE ARRIBA del cubo', agarre=False)
+        b.home()
+        a = ensenar_a_mano(b, '4-5 cm JUSTO ENCIMA del cubo de la cuna, pinza ABIERTA y vertical', agarre=False)
+        b.home()
+        datos['puntos']['cuna_b'] = {'pose': list(pose), 'angulos': c['angulos'], 'arriba': a['angulos']}
+        guardar(n, datos)
+        dy1 = datos['puntos'].get('cuna', {}).get('pose1', [0, 0, 0])[1]
+        if abs(pose[1] - dy1) < 0.015:
+            print(f'    OJO: dy {pose[1]:+.3f} casi igual a la 1a muestra ({dy1:+.3f}); necesita >= 2 cm de diferencia')
 
     if solo in ('', 'cuna_arriba') and preguntar('CUNA ARRIBA: carrito en la cruz. ¿Enseño el punto ~5 cm SOBRE la cuna?'):
         p = ensenar_a_mano(b, 'unos 5 cm SOBRE la cuna, pinza ABIERTA y vertical (sin cubo)', agarre=False)
