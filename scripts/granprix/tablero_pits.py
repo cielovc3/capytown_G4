@@ -32,6 +32,9 @@ CAMPOS QUE CALCULA LA WEB (no hay que agregarlos al carrito):
   tiempo de pit         = desde la 1.ª solicitud a la estación hasta su resultado ok
   vuelta en curso       = desde la solicitud en E1; vueltas cerradas = mensajes granprix/eqNN/vuelta
   latencia              = hora de llegada - ts de la telemetría (exacta si la web corre en la Pi)
+  Los tiempos (pit, vuelta en curso) y las horas de la bitácora usan la hora de LLEGADA a la web, así
+  funcionan aunque los relojes de la Pi, la laptop y el Jetson no estén sincronizados. La hora se
+  muestra con el reloj del navegador que mira la página.
 CAMPOS OPCIONALES DE LA TELEMETRÍA (si el carrito los manda, se muestran):
   "bateria": voltios     "pit": {"dock": n, "antes_cm": x, "despues_cm": y}  (error de odometría)
 """
@@ -61,10 +64,6 @@ def nuevo_cliente(nombre):
         return mqtt.Client(client_id=nombre)
 
 
-def hora(ts):
-    return time.strftime('%H:%M:%S', time.localtime(ts)) + f'.{int(ts * 10) % 10}'
-
-
 class Tablero:
     """Estado del tablero, armado solo con los mensajes MQTT."""
 
@@ -83,6 +82,7 @@ class Tablero:
         self.est = {n: {'estado': None, 't': 0.0} for n in ESTACIONES}
         self.tele, self.t_tele, self.latencia = None, 0.0, None
         self.recibidos = 0
+        self.t_rx = 0.0                  # hora local de llegada del mensaje en proceso
         self._nueva_tanda()
 
     def _nueva_tanda(self):
@@ -102,12 +102,14 @@ class Tablero:
                 'antes': None, 'despues': None}
 
     def _anotar(self, ts, tipo, detalle, origen):
-        self.bitacora.appendleft({'hora': hora(ts), 'tipo': tipo, 'detalle': detalle, 'origen': origen})
+        """ts no se usa para la hora: se guarda la hora de llegada (ver arriba)."""
+        self.bitacora.appendleft({'t_rx': self.t_rx, 'tipo': tipo, 'detalle': detalle, 'origen': origen})
 
     # ------------------------------------------------------------------ mensajes
     def procesar(self, topico, d, t_rx):
         with self.lock:
             self.recibidos += 1
+            self.t_rx = t_rx
             p = topico.split('/')
             ts = float(d.get('ts') or t_rx)
             if topico == f'{RAIZ}/carrera/estado':
@@ -154,13 +156,13 @@ class Tablero:
                 antes, despues = pit['antes'], pit['despues']
                 self.pits[n] = pit = self._pit_vacio()
                 pit['antes'], pit['despues'] = antes, despues
-                pit['t_sol'] = ts
+                pit['t_sol'] = t_rx
             if n == 1 and self.vuelta_t0 is None:
-                self.vuelta_t0 = ts                     # igual que tramo.py: E1 abre la vuelta
+                self.vuelta_t0 = t_rx                   # igual que tramo.py: E1 abre la vuelta
         elif canal == 'resultado':
             pit['ok'], pit['t_cambio'] = bool(d.get('ok')), d.get('t_cambio')
             if pit['t_sol'] is not None:
-                pit['t_pit'] = ts - pit['t_sol']
+                pit['t_pit'] = t_rx - pit['t_sol']
             if not pit['ok']:
                 self._anotar(ts, 'rechazo', f'E{n} no hizo el cambio', f'estación {n}')
 
@@ -216,8 +218,10 @@ class Tablero:
                     'pieza': tele.get('pieza'), 'cd': tele.get('cd'), 'ca': tele.get('ca'),
                     'v': tele.get('velocidad'), 'w': tele.get('w'), 'bateria': tele.get('bateria'),
                     'pose': tele.get('pose'), 'latencia_ms': self.latencia if carro_online else None,
+                    'desfase': carro_online and self.latencia is not None and abs(self.latencia) > 2000,
                     'edad_s': None if self.tele is None else ahora - self.t_tele},
-                'intervenciones': {'n': self.n_interv, 'bitacora': list(self.bitacora)[:40]},
+                'intervenciones': {'n': self.n_interv, 'bitacora': [
+                    {**b, 'edad_s': ahora - b['t_rx']} for b in list(self.bitacora)[:40]]},
                 'control': {'estop': self.estop, 'autorizado': self.autorizado,
                             'puede_iniciar': bool(self.autorizado) and self.conectado},
             }
@@ -497,6 +501,7 @@ const f1=(x,d=1)=>x==null?'—':Number(x).toFixed(d);
 const seg=x=>x==null?'—':x.toFixed(1)+' s';
 function reloj(s){if(s==null)return'--:--.-';const m=Math.floor(s/60),r=s-m*60;return String(m).padStart(2,'0')+':'+r.toFixed(1).padStart(4,'0')}
 function sd(x){if(x==null)return'—';return(x>0?'+':x<0?'−':'±')+Math.abs(x).toFixed(1)+' s'}
+function horaDe(edad){const d=new Date(Date.now()-edad*1000);return d.toLocaleTimeString('es-PE',{hour12:false})+'.'+Math.floor(d.getMilliseconds()/100)}
 const NOMB={verde:'VERDE',amarilla:'AMARILLA',roja:'ROJA',cuadros:'CUADROS',ninguna:'—'};
 let ultimo=null,pend=null,pendT=null;
 async function enviar(a){
@@ -544,10 +549,10 @@ function pintar(){
   $('estado').textContent=(c.estado||'—')+(c.dock?' · D'+c.dock:'');
   $('cd').textContent=f1(c.cd,3);$('ca').textContent=f1(c.ca,3);$('v').textContent=f1(c.v,2);$('w').textContent=f1(c.w,2);
   $('bat').textContent=c.bateria==null?'sin dato':f1(c.bateria,1)+' V';
-  $('lat').textContent=c.latencia_ms==null?'—':Math.round(c.latencia_ms)+' ms';
+  $('lat').textContent=c.latencia_ms==null?'—':c.desfase?('relojes desfasados '+(c.latencia_ms/1000).toFixed(0)+' s'):Math.round(c.latencia_ms)+' ms';
   $('ninterv').textContent=s.intervenciones.n;
   const L=s.intervenciones.bitacora;
-  $('log').innerHTML=L.length?L.map(x=>'<tr><td>'+x.hora+'</td><td>'+x.tipo+'</td><td>'+x.detalle+'</td><td>'+x.origen+'</td></tr>').join('')
+  $('log').innerHTML=L.length?L.map(x=>'<tr><td>'+horaDe(x.edad_s)+'</td><td>'+x.tipo+'</td><td>'+x.detalle+'</td><td>'+x.origen+'</td></tr>').join('')
     :'<tr><td colspan="4" class="vacio">Sin eventos en esta tanda</td></tr>';
 }
 async function ciclo(){
