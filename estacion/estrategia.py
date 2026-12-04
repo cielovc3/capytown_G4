@@ -213,6 +213,24 @@ class EstrategiaDeCambio:
         self.b.abrir()
         self._salir_de_cuna(arr)
 
+    # ------------------------------------- depósito por ÁNGULOS (04/12)
+    # Detrás del brazo (lejos de la base) las coordenadas no responden: se llega como a la
+    # cuna, estirado arriba, girando solo la base, y bajando por un punto intermedio.
+    FRAC_ARRIBA = 0.3
+
+    def _dejar_por_angulos(self, p):
+        q = self._j6_cerca(p['angulos'], self.b.angulos()[5])
+        alto = [q[0], 0, 0, 0, 0, q[5]]
+        arr = [a + self.FRAC_ARRIBA * (b - a) for a, b in zip(q, alto)]   # algo más arriba, mismo plano
+        self._alto(self.b.angulos()[0])
+        self._alto(q[0])
+        self.b.ir_angulos(arr, self.vel)
+        self.b.ir_angulos(q, min(self.vel or 30, 25))
+        self.b.abrir()
+        self.b.ir_angulos(arr, self.vel)
+        self._alto(q[0])
+        self.b.home(self.vel)
+
     # ------------------------------------------------ PRE-AGARRE (04/12, pit <= 10 s)
     # E1 toma la pieza del almacén ANTES de que llegue el carrito y espera estirada hacia
     # arriba, ya girada hacia la cuna. En el pit solo baja, suelta y sube.
@@ -264,7 +282,11 @@ class EstrategiaDeCambio:
         try:
             if esperada:                                     # 1) retira la pieza del carrito
                 self._tomar_cuna(ang) if ang else self._tomar(cuna)
-                self._dejar(self._punto('deposito', self.i_deposito))
+                dep = self._punto('deposito', self.i_deposito)
+                if isinstance(dep, dict) and dep.get('angulos'):
+                    self._dejar_por_angulos(dep)
+                else:
+                    self._dejar(dep)
                 self.i_deposito += 1
             if LLEVA[self.n]:                                # 2) coloca la pieza nueva
                 if not self.en_mano:
