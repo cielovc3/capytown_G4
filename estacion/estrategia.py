@@ -24,6 +24,8 @@ TRAE = {1: None, 2: 'A', 3: 'B', 4: 'C'}          # lo que llega en la cuna
 LLEVA = {1: 'A', 2: 'B', 3: 'C', 4: None}         # lo que debe salir en la cuna
 TOL_POS_M, TOL_ANG_DEG = 0.05, 8.0                # algo más que el reto (4 cm, 6°): el brazo compensa
 SUBIDA_MM = 50.0                                  # aproximación: 5 cm sobre cada punto
+TOL_PASO_MM = 25.0      # puntos de paso (arriba): basta pasar cerca
+TOL_FINO_MM = 10.0      # cuna por coordenadas (el brazo se queda ~1 cm corto lejos de la base)
 
 
 @dataclass
@@ -75,26 +77,40 @@ class EstrategiaDeCambio:
     def _punto(self, nombre, indice=0):
         v = self.p['puntos'][nombre]
         if isinstance(v, list):                      # varias posiciones (bandeja)
-            return v[indice % len(v)]['coords']
-        return v['coords']
+            return v[indice % len(v)]
+        return v
 
     @staticmethod
     def _arriba(c):
         return [c[0], c[1], c[2] + SUBIDA_MM] + list(c[3:])
 
-    def _tomar(self, c):
-        """Abre, va sobre el punto, baja en línea recta, cierra y sube."""
-        self.b.abrir()
-        self.b.ir_coords(self._arriba(c), self.vel)
-        self.b.ir_coords(c, self.vel, lineal=True)
-        self.b.cerrar()
-        self.b.ir_coords(self._arriba(c), self.vel, lineal=True)
+    def _bajar(self, p):
+        """Punto fijo enseñado (dict): repite sus ángulos, que es exacto.
+        Cuna compensada (lista de coords): no hay ángulos, va por coordenadas."""
+        if isinstance(p, dict) and p.get('angulos'):
+            self.b.ir_angulos(p['angulos'], self.vel)
+        else:
+            self.b.ir_coords(self._coords(p), self.vel, lineal=True, tolerancia=TOL_FINO_MM)
 
-    def _dejar(self, c):
-        self.b.ir_coords(self._arriba(c), self.vel)
-        self.b.ir_coords(c, self.vel, lineal=True)
+    @staticmethod
+    def _coords(p):
+        return p['coords'] if isinstance(p, dict) else p
+
+    def _tomar(self, p):
+        """Abre, va sobre el punto, baja, cierra y sube."""
+        arriba = self._arriba(self._coords(p))
         self.b.abrir()
-        self.b.ir_coords(self._arriba(c), self.vel, lineal=True)
+        self.b.ir_coords(arriba, self.vel, tolerancia=TOL_PASO_MM)
+        self._bajar(p)
+        self.b.cerrar()
+        self.b.ir_coords(arriba, self.vel, lineal=True, tolerancia=TOL_PASO_MM)
+
+    def _dejar(self, p):
+        arriba = self._arriba(self._coords(p))
+        self.b.ir_coords(arriba, self.vel, tolerancia=TOL_PASO_MM)
+        self._bajar(p)
+        self.b.abrir()
+        self.b.ir_coords(arriba, self.vel, lineal=True, tolerancia=TOL_PASO_MM)
 
     # -------------------------------------------------------------- principal
     def cambiar(self, pose, pieza_trae):
