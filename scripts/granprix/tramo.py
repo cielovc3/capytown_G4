@@ -33,6 +33,7 @@ def norm(a):
 
 D_TAG = 0.40     # m, del tag a la cruz del dock
 C_F = 0.134      # m, de la camara al centro del carrito (medido 01/12)
+T_ESPERA_ESTACION = 25.0   # s maximo esperando el resultado de una estacion
 YAW_CAM = math.radians(0.5)   # cuanto mira la camara a la IZQUIERDA del eje (igual que camara_apriltag)
 
 
@@ -75,7 +76,7 @@ class Tramos:
 
     def __init__(self, dock_inicial=1, tramos=1, lado=2.0, v=0.10, w_giro=0.35, w_lento=0.15,
                  freno_giro=math.radians(4.5), acel=0.4, dist_acople=1.0, cd=1.0, ca=1.0,
-                 giro_extra=math.radians(0.0), pausa_giro=0.0, t_estacion=3.0, pit=None):
+                 giro_extra=math.radians(0.0), pausa_giro=0.0, t_estacion=3.0, pit=None, puente=None):
         self.dock, self.restantes = dock_inicial, tramos
         self.lado, self.v, self.w_giro, self.w_lento = lado, v, w_giro, w_lento
         self.freno, self.acel, self.dist_acople = freno_giro, acel, dist_acople
@@ -107,6 +108,12 @@ class Tramos:
         self.post = []                               # medidas del tag en el pit (segunda medida)
         self.pose_pit = None                         # pose final medida en el pit (dx, dy, dth)
         self.ult = None                              # (t, pose medida, odom) de la ultima foto con tag
+        self.puente = puente                         # PuenteCarro (MQTT) o None = estacion simulada
+        self.pieza = None                            # pieza a bordo (la cambia la estacion)
+        self.sol = None                              # (t envio, intentos) de la solicitud en curso
+        self.vuelta_n = 0                            # vuelta actual (empieza en E1)
+        self.vuelta_t0 = None                        # hora (reloj comun) en que empezo la vuelta
+        self.aviso = ''                              # ultimo aviso de la estacion
 
     def _ir(self, estado, t):
         self.estado, self.t_estado = estado, t
@@ -145,7 +152,11 @@ class Tramos:
                     return 0.0, 0.0
                 if self.pit is not None:
                     self.pit.inicio(t, self.dock, odom, self.acople, self.t_llegada)   # error antes + RESET
+                if self.puente is not None and self.restantes == 0:
+                    self.estado = 'FIN'                     # llegada final: la vuelta ya se cerro en E4
+                    return 0.0, 0.0
                 self.post = []
+                self.sol = None
                 self._ir('PIT', t)
                 return 0.0, 0.0
             if self.acople.estado == 'FALLA':
@@ -159,11 +170,10 @@ class Tramos:
         x, y, yaw = odom
 
         if self.estado == 'PIT':
-            # Estacion SIMULADA: quieto t_estacion s (luego aqui ira la solicitud MQTT al brazo).
-            # En el ultimo segundo se junta la SEGUNDA medida del tag.
-            if tag is not None and t - self.t_estado >= self.t_estacion - 1.0:
-                self.post.append(tag)
-            if t - self.t_estado < self.t_estacion:
+            # Quieto en el dock: la estacion cambia la pieza y se junta la SEGUNDA medida del tag.
+            if tag is not None:
+                self.post = (self.post + [tag])[-10:]
+            if not self._estacion_lista(t):
                 return 0.0, 0.0
             if self.pit is not None:
                 giro = None if self.ang_imu is None else self.ang_imu * self.gyro_scale
@@ -171,6 +181,9 @@ class Tramos:
                 self.cd, self.ca = self.pit.cd, self.pit.ca           # escalas recalibradas
             else:
                 self.pose_pit = self.acople.despues
+            if self.puente is not None and self.dock == 4 and self.vuelta_t0 is not None:
+                self.puente.vuelta(self.vuelta_n, self.vuelta_t0, time.time())   # cerro la vuelta E1..E4
+                self.vuelta_t0 = None
             if self.restantes == 0:
                 self.estado = 'FIN'
                 return 0.0, 0.0
@@ -247,6 +260,35 @@ class Tramos:
 
         return 0.0, 0.0
 
+    def _estacion_lista(self, t):
+        """Sin MQTT: espera t_estacion. Con MQTT: pide el cambio a la estacion y espera su resultado."""
+        if self.puente is None:
+            return t - self.t_estado >= self.t_estacion
+        if self.sol is None:
+            if self.dock == 1 and self.vuelta_t0 is None:         # E1 abre una vuelta nueva
+                self.vuelta_n += 1
+                self.vuelta_t0 = time.time()
+            dx, dy, dth = self.acople.despues
+            self.puente.solicitar(self.dock, dx, dy, dth, self.pieza)
+            self.sol = (t, 1)
+            return False
+        r = self.puente.resultado(self.dock)
+        if r is not None and r.get('ok'):
+            self.pieza = r.get('pieza_dejo')
+            self.puente.evento('pit_ok', estacion=self.dock)
+            self.aviso = ''
+            return True
+        vencido = t - self.sol[0] > T_ESPERA_ESTACION
+        if r is not None or vencido:                              # rechazo o sin respuesta
+            self.aviso = f'E{self.dock}: ' + ('rechazo' if r is not None else 'sin respuesta')
+            if self.sol[1] < 2:                                   # un segundo intento
+                dx, dy, dth = self.acople.despues
+                self.puente.solicitar(self.dock, dx, dy, dth, self.pieza)
+                self.sol = (t, self.sol[1] + 1)
+                return False
+            return True                                           # sigue: esa vuelta no sera valida
+        return False
+
     def _medir_giro(self, yaw, cuando):
         """Guarda cuanto se giro segun el giroscopio y segun la odometria."""
         r = self.registro[-1]
@@ -310,12 +352,21 @@ def main():
     node.declare_parameter('pausa_giro', 0.0)       # s quieto tras cada giro (para medirlo)
     node.declare_parameter('t_estacion', 3.0)       # s quieto en cada dock (estacion simulada)
     node.declare_parameter('yaw_cam_deg', 0.5)      # MISMO valor que en camara_apriltag.py
+    node.declare_parameter('broker', '')            # IP del broker MQTT ('' = sin MQTT, estacion simulada)
+    node.declare_parameter('equipo', 4)             # numero de equipo del contrato (eqNN)
+    node.declare_parameter('sin_largada', False)    # True: no espera la fase carrera (pruebas)
     pub = node.create_publisher(Twist, '/cmd_vel', 10)
     tr = Tramos(int(node.get_parameter('dock_inicial').value), int(node.get_parameter('tramos').value),
                 giro_extra=math.radians(float(node.get_parameter('giro_extra_deg').value)),
                 pausa_giro=float(node.get_parameter('pausa_giro').value),
                 t_estacion=float(node.get_parameter('t_estacion').value),
                 pit=Pit(int(node.get_parameter('dock_inicial').value)))
+    broker = str(node.get_parameter('broker').value)
+    if broker:
+        from puente_mqtt import PuenteCarro
+        tr.puente = PuenteCarro(int(node.get_parameter('equipo').value), broker,
+                                exigir_carrera=not bool(node.get_parameter('sin_largada').value))
+        node.get_logger().info(f'MQTT: broker {broker}, equipo {tr.puente.eq:02d}')
     global YAW_CAM
     YAW_CAM = math.radians(float(node.get_parameter('yaw_cam_deg').value))
     node.get_logger().info(f'giro_extra = {tr.giro_extra * 57.2958:.1f} deg por giro, '
@@ -325,7 +376,7 @@ def main():
     f = open(ruta, 'w', newline='')
     out = csv.writer(f)
     out.writerow(['t', 'estado', 'dock', 'x', 'y', 'yaw', 'tag_id', 'dx', 'dy', 'dth', 'v', 'w', 'imu_deg'])
-    st = {'odom': None, 'tag': None, 'odom_t': -1e9}
+    st = {'odom': None, 'tag': None, 'odom_t': -1e9, 'pausa': 0.0, 'parado_desde': None, 'motivo': ''}
     t0 = time.monotonic()
 
     def on_odom(m):
@@ -354,10 +405,32 @@ def main():
         st['tag'] = (d[0], d[1], d[2], d[3], d[4], d[6]) if len(d) >= 7 else tuple(d[:4])
 
     def loop():
-        t = time.monotonic() - t0
+        t_real = time.monotonic() - t0
         tag, st['tag'] = st['tag'], None
-        odom = st['odom'] if t - st['odom_t'] < 0.5 else None   # sin /odom reciente => quieto
+        odom = st['odom'] if t_real - st['odom_t'] < 0.5 else None   # sin /odom reciente => quieto
+        if tr.puente is not None and not tr.puente.puede_moverse():
+            # sin largada, bandera roja o sin broker: quieto y el reloj de la maquina se congela
+            if st['parado_desde'] is None:
+                st['parado_desde'] = t_real
+            motivo = tr.puente.motivo_parado()
+            if motivo != st['motivo']:
+                print(f'  [parado] {motivo}')
+                st['motivo'] = motivo
+            pub.publish(Twist())
+            tr.puente.telemetria(estado='PARADO', vuelta=tr.vuelta_n, pieza=tr.pieza)
+            return
+        if st['parado_desde'] is not None:
+            st['pausa'] += t_real - st['parado_desde']
+            st['parado_desde'], st['motivo'] = None, ''
+            print('  [en marcha]')
+        t = t_real - st['pausa']
         v, w = tr.paso(t, odom, tag)
+        if tr.puente is not None:
+            o = st['odom']
+            tr.puente.telemetria(pose=None if o is None else {'x': round(o[0], 3), 'y': round(o[1], 3),
+                                                              'th': round(o[2], 3)},
+                                 velocidad=round(v, 3), w=round(w, 3), vuelta=tr.vuelta_n, estado=tr.estado,
+                                 dock=tr.dock, pieza=tr.pieza, cd=round(tr.cd, 4), ca=round(tr.ca, 4))
         tw = Twist()
         tw.linear.x, tw.angular.z = float(v), float(w)
         pub.publish(tw)
@@ -398,6 +471,9 @@ def main():
         print()
         for linea in tr.pit.resumen():
             print(linea)
+        if tr.puente is not None:
+            print(f'  MQTT: {tr.vuelta_n} vuelta(s) iniciadas, pieza a bordo {tr.pieza}. {tr.aviso}')
+            tr.puente.cerrar()
         node.destroy_node()
         rclpy.try_shutdown()
 
