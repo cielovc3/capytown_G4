@@ -135,7 +135,7 @@ def ensenar_a_mano(b, que, agarre=True):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--estacion', type=int, required=True, choices=[1, 2, 3, 4])
-    ap.add_argument('--solo', default='', help='home, almacen, deposito, calibrar')
+    ap.add_argument('--solo', default='', help='home, almacen, deposito, calibrar, cuna_arriba')
     ap.add_argument('--puerto', default=None, help='por defecto el primer /dev/ttyUSB*')
     args = ap.parse_args()
     n = args.estacion
@@ -190,6 +190,12 @@ def main():
                                    'pose2': list(pose1), 'coords_pose2': c1['coords']}
         datos['calibracion'] = {'phi_deg': round(phi, 2), 'escala': round(escala, 3), 'signo_giro': 1}
         guardar(n, datos)
+
+    if solo in ('', 'cuna_arriba') and preguntar('CUNA ARRIBA: carrito en la cruz. ¿Enseño el punto ~5 cm SOBRE la cuna?'):
+        p = ensenar_a_mano(b, 'unos 5 cm SOBRE la cuna, pinza ABIERTA y vertical (sin cubo)', agarre=False)
+        datos['puntos']['cuna_arriba'] = p
+        guardar(n, datos)
+        b.home()
 
     print('\nRESUMEN:', json.dumps({k: (len(v) if isinstance(v, list) else 'ok')
                                     for k, v in datos['puntos'].items()}), datos.get('calibracion'))

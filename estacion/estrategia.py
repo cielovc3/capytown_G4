@@ -128,21 +128,34 @@ class EstrategiaDeCambio:
         d1 = max(-MAX_GIRO_BASE_DEG, min(MAX_GIRO_BASE_DEG, d1))
         ang = list(cu['angulos'])
         ang[0] += d1
-        print(f'  cuna: base {d1:+.1f}° (radial {math.hypot(*obj[:2]) - math.hypot(*ref[:2]):+.0f} mm sin corregir)')
-        return ang
+        arr = self.p['puntos'].get('cuna_arriba')        # punto ~5 cm sobre la cuna (ángulos)
+        arr = list(arr['angulos']) if arr and arr.get('angulos') else None
+        if arr:
+            arr[0] += d1
+        print(f'  cuna: base {d1:+.1f}° (radial {math.hypot(*obj[:2]) - math.hypot(*ref[:2]):+.0f} mm sin corregir)'
+              + ('' if arr else '  [sin cuna_arriba: al salir puede arrastrar el cubo]'))
+        return ang, arr
 
-    def _tomar_cuna(self, ang):
+    def _sobre_cuna(self, arr):
+        if arr:
+            self.b.ir_angulos(arr, self.vel)
+        else:
+            self.b.home(self.vel)
+
+    def _tomar_cuna(self, angs):
+        ang, arr = angs
         self.b.abrir()
-        self.b.home(self.vel)
-        self.b.ir_angulos(ang, self.vel)
+        self._sobre_cuna(arr)
+        self.b.ir_angulos(ang, min(self.vel or 30, 20))   # el último tramo, lento y casi vertical
         self.b.cerrar()
-        self.b.home(self.vel)
+        self._sobre_cuna(arr)
 
-    def _dejar_cuna(self, ang):
-        self.b.home(self.vel)
-        self.b.ir_angulos(ang, self.vel)
+    def _dejar_cuna(self, angs):
+        ang, arr = angs
+        self._sobre_cuna(arr)
+        self.b.ir_angulos(ang, min(self.vel or 30, 20))
         self.b.abrir()
-        self.b.home(self.vel)
+        self._sobre_cuna(arr)                             # sube recto antes de irse: no arrastra el cubo
 
     # -------------------------------------------------------------- principal
     def cambiar(self, pose, pieza_trae):
