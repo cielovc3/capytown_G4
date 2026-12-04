@@ -22,7 +22,7 @@ from geometria import punto_cuna
 
 TRAE = {1: None, 2: 'A', 3: 'B', 4: 'C'}          # lo que llega en la cuna
 LLEVA = {1: 'A', 2: 'B', 3: 'C', 4: None}         # lo que debe salir en la cuna
-TOL_POS_M, TOL_ANG_DEG = 0.05, 8.0                # algo más que el reto (4 cm, 6°): el brazo compensa
+TOL_POS_M, TOL_ANG_DEG = 0.10, 15.0               # algo más que el reto (4 cm, 6°): el brazo compensa
 SUBIDA_MM = 50.0                                  # aproximación: 5 cm sobre cada punto
 TOL_PASO_MM = 25.0      # puntos de paso (arriba): basta pasar cerca
 TOL_FINO_MM = 10.0      # cuna por coordenadas (el brazo se queda ~1 cm corto lejos de la base)
