@@ -63,6 +63,7 @@ class EstrategiaDeCambio:
         self.cal = self.p.get('calibracion', {'phi_deg': 0.0, 'signo_giro': 1})
         self.i_almacen = 0          # siguiente pieza del almacén (bandeja con varias)
         self.i_deposito = 0
+        self.en_mano = False        # E1: ya tiene la pieza nueva en la pinza (pre-agarre)
 
     # ------------------------------------------------------------------ util
     def _faltan(self):
@@ -174,12 +175,13 @@ class EstrategiaDeCambio:
             self._alto(arr[0])
             self.b.ir_angulos(arr, self.vel)
 
-    def _salir_de_cuna(self, arr):
+    def _salir_de_cuna(self, arr, a_home=True):
         """Sube a 'cuna arriba', se estira hacia arriba sin girar, y recién gira a HOME."""
         if arr:
             self.b.ir_angulos(arr, self.vel)
         self._alto(self.b.angulos()[0])
-        self.b.home(self.vel)
+        if a_home:
+            self.b.home(self.vel)
 
     @staticmethod
     def _cerca(arr, ang, f):
@@ -204,12 +206,44 @@ class EstrategiaDeCambio:
         self.b.cerrar()
         self._salir_de_cuna(arr)
 
-    def _dejar_cuna(self, angs):
+    def _dejar_cuna(self, angs, a_home=True):
         ang, arr = self._alinear_pinza(*angs)
         self._ir_a_cuna(arr)
         self.b.ir_angulos(self._cerca(arr, ang, SOLTAR_FRAC), min(self.vel or 30, 20))  # 1-2 cm antes del fondo
         self.b.abrir()
         self._salir_de_cuna(arr)
+
+    # ------------------------------------------------ PRE-AGARRE (04/12, pit <= 10 s)
+    # E1 toma la pieza del almacén ANTES de que llegue el carrito y espera estirada hacia
+    # arriba, ya girada hacia la cuna. En el pit solo baja, suelta y sube.
+    def preparar(self):
+        if TRAE[self.n] is not None or not LLEVA[self.n] or self.en_mano:
+            return
+        cu = self.p.get('puntos', {}).get('cuna', {})
+        if not cu.get('angulos') or 'almacen' not in self.p.get('puntos', {}):
+            return
+        try:
+            self._tomar(self._punto('almacen', self.i_almacen))
+            self.i_almacen += 1
+            self._alto(cu['angulos'][0])
+            self.en_mano = True
+            print(f'  E{self.n}: pieza {LLEVA[self.n]} en la pinza, esperando al carrito')
+        except Exception as e:                               # noqa: BLE001
+            print(f'  E{self.n}: no pude pre-agarrar ({e}); la tomo en el pit')
+            try:
+                self.b.abrir()
+                self.b.home(min(self.vel or 30, 25))
+            except Exception:                                # noqa: BLE001
+                pass
+
+    def despues(self):
+        """Tras responder al carrito: vuelve a HOME y deja lista la próxima pieza."""
+        try:
+            self.b.home(self.vel)
+        except Exception as e:                               # noqa: BLE001
+            print(f'  E{self.n}: no pude volver a HOME: {e}')
+            return
+        self.preparar()
 
     # -------------------------------------------------------------- principal
     def cambiar(self, pose, pieza_trae):
@@ -233,11 +267,19 @@ class EstrategiaDeCambio:
                 self._dejar(self._punto('deposito', self.i_deposito))
                 self.i_deposito += 1
             if LLEVA[self.n]:                                # 2) coloca la pieza nueva
-                self._tomar(self._punto('almacen', self.i_almacen))
-                self.i_almacen += 1
-                self._dejar_cuna(ang) if ang else self._dejar(cuna)
-            self.b.home(self.vel)
+                if not self.en_mano:
+                    self._tomar(self._punto('almacen', self.i_almacen))
+                    self.i_almacen += 1
+                self.en_mano = False
+                if ang:
+                    self._dejar_cuna(ang, a_home=False)      # queda estirada arriba: el carrito ya puede irse
+                else:
+                    self._dejar(cuna)
+                    self.b.home(self.vel)
+            else:
+                self.b.home(self.vel)
         except Exception as e:                               # noqa: BLE001 -- nunca dejar el brazo a medias
+            self.en_mano = False
             try:
                 self.b.abrir()
                 self.b.home(min(self.vel or 30, 25))

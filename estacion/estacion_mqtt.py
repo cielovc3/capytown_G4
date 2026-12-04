@@ -97,6 +97,7 @@ class EstacionMQTT:
         """Bucle principal: un cambio a la vez (el latido corre aparte)."""
         self.c.loop_start()
         threading.Thread(target=self._latido, daemon=True).start()
+        self.e.preparar()                    # E1: toma la primera pieza antes de que llegue el carrito
         while True:
             try:
                 d = self.cola.get(timeout=0.2)
@@ -114,6 +115,7 @@ class EstacionMQTT:
             r = self.e.cambiar((p.get('dx', 0.0), p.get('dy', 0.0), p.get('dth', 0.0)), d.get('pieza_trae'))
             self._responder(equipo, r.ok, r.pieza_dejo if r.ok else None, r.t_cambio, r.error)
             self._publicar_estado('LISTA' if r.ok else 'ESPERANDO')
+            self.e.despues()                 # vuelve a HOME y (E1) toma la próxima pieza
 
 
 def main():
