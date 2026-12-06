@@ -1,3 +1,77 @@
+# CapyTown G4 · GranPrix Delivery Semiautónomo
+
+Robótica · Universidad ESAN · 2026-II · Sección S-003
+
+**Integrantes:** Cielo, Daniela, Italo y Hugo.
+
+El Yahboom MicroROS-Pi5 recorre el circuito en sentido antihorario. Al llegar a cada dock, usa la cámara para medir su posición, corrige el acople y solicita el intercambio de pieza por MQTT. Race Control administra el turno y valida las vueltas. La tanda prevista comprende cuatro vueltas en un máximo de 12 minutos.
+
+## Acceso al carrito y al tablero
+
+| Entorno | IP del carrito | Tablero de G4 |
+|---|---|---|
+| Laboratorio, red del carrito | 10.42.0.1 | http://10.42.0.1:8080 |
+| Red de carrera según el plan del reto | 192.168.50.104, dirección prevista para G4 | http://192.168.50.104:8080 una vez asignada la IP |
+| Simulación en una laptop | Se ejecuta localmente | http://127.0.0.1:8081 |
+
+En la laptop, el puerto 8080 queda disponible para el tablero del juez. En el Pi5, el tablero de G4 usa el puerto 8080 por defecto.
+
+## Sensores, odometría y montaje
+
+| Entrada | Uso en el carrito |
+|---|---|
+| Encoders y odometría de ruedas | El controlador recibe la pose por /odom para seguir el desplazamiento entre docks. |
+| IMU | El giroscopio aporta la velocidad angular durante el giro mediante /imu. |
+| Cámara y AprilTags | La cámara detecta el tag de la estación. El controlador recibe la pose relativa por /tag/dock para corregir el acople. |
+
+**Odometría visual opcional:** el controlador revisado utiliza los AprilTags en el dock. No implementa estimación de movimiento entre fotogramas para mantener el rumbo en las rectas.
+
+**Plataforma de carga.** El carrito lleva una placa lateral con un alojamiento recortado donde se apoya la pieza. La altura real desde el piso hasta la superficie de apoyo está pendiente de medición. El reto especifica un intervalo de 9 a 12 cm. La geometría de G4 usa 11 cm de desplazamiento lateral desde el centro del carrito hasta el punto de entrega. Falta verificar esa distancia en el montaje físico.
+
+## Estaciones y piezas
+
+| Estación | Operación del brazo | Pieza al salir |
+|---|---|---|
+| E1 | Carga A desde el almacén | A, roja |
+| E2 | Retira A y carga B | B, verde |
+| E3 | Retira B y carga C | C, azul |
+| E4 | Descarga C | Plataforma vacía |
+
+El programa de estación selecciona el rol por número. Los puntos enseñados determinan dónde recoger cada pieza del almacén o de la plataforma y dónde depositarla. El equipo reportó pruebas con un brazo y un tramo. La validación física conjunta de las cuatro estaciones queda pendiente.
+
+## Prueba sin hardware en Windows PowerShell
+
+Con el entorno de pruebas instalado (amqtt, pc-race y paho-mqtt), abrir cinco terminales desde la raíz del repositorio. Ejecutar una línea en cada terminal, en este orden:
+
+1. Broker MQTT: `amqtt`
+2. Race Control del curso: `pc-race`
+3. Cuatro estaciones simuladas: `python estacion/estacion_mqtt.py --todas --broker 127.0.0.1`
+4. Tablero de G4: `python scripts/granprix/tablero_pits.py --broker 127.0.0.1 --equipo 4 --puerto_web 8081`
+5. Carrito simulado: `python scripts/granprix/simular_carrera.py --broker 127.0.0.1 --equipo 4 --vueltas 4`
+
+Abrir http://127.0.0.1:8080 para incluir al equipo 4 en la tanda y dar la largada en Race Control. Abrir http://127.0.0.1:8081 para observar el tablero de G4. El equipo confirmó previamente la prueba de dos vueltas con el simulador.
+
+## Pendientes de la tanda oficial
+
+- Medir la altura de apoyo de la pieza y verificar el desplazamiento lateral de la plataforma. Confirmar la IP asignada y abrir el tablero desde otra computadora de la red de carrera.
+- Completar un ensayo con las cuatro estaciones. Verificar la carga en E1, ambos intercambios y la descarga en E4. Registrar el resultado de cada operación.
+- Después de la tanda, agregar los registros oficiales y actualizar el informe con los tiempos, las vueltas válidas, los reintentos, las intervenciones y el análisis de los pits.
+
+## Código y evidencias
+
+- `scripts/granprix/tramo.py` controla los tramos. `acople_tag.py` corrige la llegada y `pit.py` registra los errores antes y después del pit y las escalas de distancia y giro.
+- `scripts/granprix/puente_mqtt.py` conecta el carrito con el broker. `scripts/granprix/tablero_pits.py` sirve el tablero web.
+- `estacion/estacion_mqtt.py` atiende las solicitudes. `estacion/ensenar_puntos.py` permite enseñar las posiciones del brazo.
+- `evidencias/2026-12-04/` contiene registros preliminares de pits y mensajes MQTT y puntos enseñados de E1, E2 y E4.
+- La evidencia de la tanda oficial comprende un video por vuelta, el bag completo y los CSV de sensores, vueltas, pits, intervenciones y mensajes.
+
+[Repositorio de G4](https://github.com/cielovc3/capytown_G4/tree/fase1-calibracion) · [Race Control y contrato MQTT del curso](https://github.com/codeplai/GranPrix) · [Consigna del reto](https://claude.ai/artifact/GcNeqope3A6rD2HLU4tqm6#reto)
+
+## Documentación de RC-0 y RC-1
+
+<details>
+<summary>Ver las calibraciones y pruebas anteriores</summary>
+
 # capytown_G4 — RC-0 Primer arranque y calibración
 
 Robótica (08079) · ESAN · 2026-2
@@ -116,3 +190,5 @@ Robótica (08079) · ESAN · 2026-2
 
 ## Notas
 * Se conserva la evidencia de la primera re-sintonia de giro (`giro90_real_kd04_run1.csv` y bag asociado) justificando el paso a `kd_yaw=0.8`.
+
+</details>
