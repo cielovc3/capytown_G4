@@ -27,8 +27,13 @@ def main():
     b = BrazoSimulado() if args.simulado else Brazo(args.puerto_brazo, velocidad=args.velocidad)
     e = EstrategiaDeCambio(b, args.estacion, args.puntos, velocidad=args.velocidad)
     pieza = args.pieza if args.pieza is not None else TRAE[args.estacion]
+    e.preparar()                                   # E1: pre-agarre (como en la carrera)
     r = e.cambiar(tuple(args.pose), pieza)
     print(f'\nResultado: ok={r.ok}  pieza_dejo={r.pieza_dejo}  t_cambio={r.t_cambio:.1f} s  error={r.error}')
+    if e.pendiente_deposito:                        # E4: deposita después de soltar al carrito
+        e.pendiente_deposito = False
+        e._al_deposito()
+    b.home()
     if args.simulado:
         for paso in b.registro:
             print('  ', *paso)

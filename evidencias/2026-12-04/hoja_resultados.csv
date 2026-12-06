@@ -1,0 +1,32 @@
+prueba,planta,noise,kp,ki,kd,kp_yaw,ki_yaw,kd_yaw,prediccion,cierre_odom_cm,cierre_real_cm,yaw_acum_deg,notas,error_medio_cm,error_maximo_cm,t_asentamiento_s,error_final_cm,sobreimpulso_pct,error_final_deg
+A_manual,simulador,high,,,,,,,Hipótesis teórica: con ruido alto el deslizamiento puede separar la trayectoria real de la estimada. Al cortar las órdenes el robot debería detenerse.,46.4,83.8,345.7,Cuadrado manual. Giro segun odom 298.5 grados.,,,,,,
+1A,simulador,low,,,,,,,Hipótesis teórica: el robot podría cruzar la línea varias veces porque aplica un giro fijo y lo invierte al cambiar de lado.,,,,Bang-bang,6.78,12.38,10.24,0.20,,
+1B,simulador,low,3.0,0.0,0.0,,,,Hipótesis teórica: el giro debería suavizarse cerca de la línea. Con solo P podrían persistir oscilaciones y un error lateral por el sesgo.,,,,Solo P,5.91,10.87,10.28,1.44,,
+1C,simulador,low,3.0,0.0,4.0,,,,Hipótesis teórica: añadir D debería amortiguar las oscilaciones. Podría quedar un error lateral constante por el sesgo.,,,,PD. No se asienta dentro de +/-2 cm.,3.35,10.00,,2.02,,
+1D,simulador,low,3.0,0.5,4.0,,,,Hipótesis teórica: añadir I debería reducir el error persistente al acumular una corrección que compense el sesgo.,,,,PID. Cumple la meta de error final <= 2 cm.,3.51,10.00,7.22,0.54,,
+2a,simulador,low,,,,1.0,0.0,0.0,Se acercará despacio a 90° y se pasará poco o nada.,,,,Terminó.,,,3.87,,0.00,1.48
+2b,simulador,low,,,,10.0,0.0,0.0,Girará más rápido y podría pasarse de 90°.,,,,Terminó.,,,1.21,,4.27,0.06
+2c,simulador,low,,,,10.0,0.0,1.2,La derivada frenará el giro cerca del objetivo y reducirá el sobreimpulso.,,,,Terminó.,,,1.17,,0.00,0.76
+2d,simulador,low,,,,10.0,0.0,0.8,Con menos acción derivativa podría reaparecer un pequeño sobreimpulso.,,,,Terminó. Ganancias elegidas para el giro en simulador.,,,1.10,,0.00,0.30
+2e,simulador,low,,,,10.0,0.0,0.4,Al bajar más Kd el carrito podría volver a pasarse de 90°.,,,,Terminó.,,,0.97,,1.27,0.36
+2f,simulador,low,,,,10.0,0.2,0.4,La integral podría reducir el error final y aumentar el sobreimpulso.,,,,Terminó.,,,1.20,,3.70,0.75
+exp3a_low_run1,simulador,low,,,,,,,Cierre odom ~15-25 cm y real ~25-40 cm por deriva en lazo abierto y empuje del piso,23.6,21.4,360.9,Lazo abierto 10s por lado (yaw odom 358.4 deg),,,,,,
+exp3a_low_run2,simulador,low,,,,,,,Cierre odom ~15-25 cm y real ~25-40 cm por deriva en lazo abierto y empuje del piso,13.7,22.7,362.7,Lazo abierto 10s por lado (yaw odom 356.9 deg),,,,,,
+exp3a_low_run3,simulador,low,,,,,,,Cierre odom ~15-25 cm y real ~25-40 cm por deriva en lazo abierto y empuje del piso,2.0,33.9,360.5,Lazo abierto 10s por lado (yaw odom 362.0 deg),,,,,,
+exp3b_low_run1,simulador,low,3.0,0.0,4.0,10.0,0.0,0.8,Cierre real mayor al de odom (odom ~1 cm vs real ~20-30 cm) porque /odom no ve el piso,1.4,15.5,350.5,PID con bias_w=0.03 (yaw odom 359.8 deg),,,,,,
+exp3b_low_run2,simulador,low,3.0,0.0,4.0,10.0,0.0,0.8,Cierre real mayor al de odom (odom ~1 cm vs real ~20-30 cm) porque /odom no ve el piso,0.3,28.8,360.9,PID con bias_w=0.03 (yaw odom 360.4 deg),,,,,,
+exp3b_low_run3,simulador,low,3.0,0.0,4.0,10.0,0.0,0.8,Cierre real mayor al de odom (odom ~1 cm vs real ~20-30 cm) porque /odom no ve el piso,1.2,28.6,369.6,PID con bias_w=0.03 (yaw odom 359.7 deg),,,,,,
+exp3c_low_run1,simulador,low,3.0,0.5,4.0,10.0,0.0,0.8,Ki corrige el sesgo en /odom (~1 cm) pero el cierre real seguira en ~20-35 cm por ruido del piso,0.9,61.2,371.0,PID+Ki con bias_w=0.05 (yaw odom 360.3 deg),,,,,,
+exp3c_low_run2,simulador,low,3.0,0.5,4.0,10.0,0.0,0.8,Ki corrige el sesgo en /odom (~1 cm) pero el cierre real seguira en ~20-35 cm por ruido del piso,0.7,20.7,353.2,PID+Ki con bias_w=0.05 (yaw odom 359.9 deg),,,,,,
+exp3c_low_run3,simulador,low,3.0,0.5,4.0,10.0,0.0,0.8,Ki corrige el sesgo en /odom (~1 cm) pero el cierre real seguira en ~20-35 cm por ruido del piso,0.3,9.3,366.7,PID+Ki con bias_w=0.05 (yaw odom 359.9 deg),,,,,,
+exp3a_med,simulador,medium,,,,,,,Con noise medium el error real sube (>45 cm) y el yaw deriva fuertemente,21.5,50.8,327.2,Estres lazo abierto (yaw odom 357.1 deg),,,,,,
+exp3b_med,simulador,medium,3.0,0.0,4.0,10.0,0.0,0.8,Odom cierra <2 cm pero el cierre real sube a ~35-50 cm por empuje de 0.04 m/s,0.3,37.2,355.2,Estres PID con bias_w=0.03 (yaw odom 359.7 deg),,,,,,
+exp3c_med,simulador,medium,3.0,0.5,4.0,10.0,0.0,0.8,Odom cierra <2 cm pero el cierre real sube a ~35-50 cm por empuje de 0.04 m/s,0.3,37.3,336.7,Estres PID+Ki con bias_w=0.05 (yaw odom 361.8 deg),,,,,,
+giro90_real_run2,real,,,,,10.0,0.0,0.8,En el robot real la inercia y friccion pueden causar un ligero sobreimpulso respecto al simulador,,,,Giro 90 real calibrado (89.0 deg medidos con transportador),,,2.77,,9.24,1.19
+recta_1d_real_run1,real,,3.0,0.5,4.0,,,,Con ganancias del simulador (Ki=0.5) el windup por friccion inicial desviara al robot,,13.5,-6.0,Ganancias de simulador provocaron sobrecorreccion por Ki,8.71,14.63,,13.60,,
+recta_1d_real_run2,real,,3.0,0.05,2.5,,,,Reducir Ki a 0.05 y Kd a 2.5 evitara el windup y mejorara el seguimiento de linea,,12.0,-2.9,Re-sintonia PID en recta (avance real 204 cm),5.22,10.00,,7.06,,
+recta_1d_real_run3,real,,3.0,0.05,2.5,,,,Con wheel_radius=0.0322 y wheel_separation=0.2307 cerrara dentro de <=5 cm,,0.0,-1.0,Cumple criterio E6: error fisico final 0.0 cm en 200 cm,5.15,10.00,,7.90,,
+cuadrado_3a_real_run1,real,,,,,,,,En lazo abierto la deriva acumulada en 4 esquinas superara los 50 cm,60.20,65.0,355.53,Cuadrado 3A lazo abierto en robot real,12.75,,,,,
+cuadrado_3b_real_run1,real,,2.0,0.0,1.5,4.5,0.0,0.8,El control PID reducira el error de cierre a la mitad respecto a lazo abierto,13.09,30.0,361.20,Cuadrado 3B PID corrida 1 (desfase fisico final 2 deg),3.18,,,,,
+cuadrado_3b_real_run2,real,,1.8,0.0,1.5,4.5,0.0,0.8,Suavizar Kp a 1.8 con wheel_separation=0.2307 reducira el patinaje lateral y cerrara <=25 cm,13.65,19.0,360.44,Cuadrado 3B PID corrida 2 (cierre real 19.0 cm y 13 deg),2.99,,,,,
+cuadrado_3b_real_run3,real,,1.8,0.0,1.5,4.5,0.0,0.8,Manteniendo ganancias suaves el cierre fisico repetira <=25 cm cumpliendo E7,4.20,20.0,361.14,Cuadrado 3B PID corrida 3 (promedio real 3B = 23.0 cm <= 25 cm),2.87,,,,,

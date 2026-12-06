@@ -25,9 +25,12 @@ LLEVA = {1: 'A', 2: 'B', 3: 'C', 4: None}         # lo que debe salir en la cuna
 TOL_POS_M, TOL_ANG_DEG = 0.10, 15.0               # algo más que el reto (4 cm, 6°): el brazo compensa
 SUBIDA_MM = 50.0                                  # aproximación: 5 cm sobre cada punto
 TOL_PASO_MM = 25.0      # puntos de paso (arriba): basta pasar cerca
-TOL_FINO_MM = 10.0
+TOL_FINO_MM = 10.0      # cuna por coordenadas (el brazo se queda ~1 cm corto lejos de la base)
+TOMAR_FRAC = 1.0       # al TOMAR de la cuna: fracción del camino 'arriba'->cuna (<1 = se queda antes)
 SOLTAR_FRAC = 0.6      # suelta el cubo un poco antes del fondo de la cuna (el cono lo centra)
-MAX_GIRO_BASE_DEG = 8.0  # corrección máxima de la base (J1) para la cuna      # cuna por coordenadas (el brazo se queda ~1 cm corto lejos de la base)
+AJUSTE_BASE_DEG = 0.0   # corrimiento fijo de la base en la cuna: + o - para ir más adelante/atrás
+MAX_GIRO_BASE_DEG = 8.0  # corrección máxima de la base (J1) para la cuna
+TOL_PASO_DEG = 3.0     # puntos de paso (estirado / arriba): basta pasar cerca, no esperar a clavarlo
 
 
 @dataclass
@@ -63,6 +66,8 @@ class EstrategiaDeCambio:
         self.cal = self.p.get('calibracion', {'phi_deg': 0.0, 'signo_giro': 1})
         self.i_almacen = 0          # siguiente pieza del almacén (bandeja con varias)
         self.i_deposito = 0
+        self.pendiente_deposito = False   # E4: pieza en la pinza aún por depositar
+        self.en_mano = False        # E1: ya tiene la pieza nueva en la pinza (pre-agarre)
 
     # ------------------------------------------------------------------ util
     def _faltan(self):
@@ -118,63 +123,170 @@ class EstrategiaDeCambio:
     # En la zona de la cuna el brazo rechaza los movimientos por coordenadas (ni se mueve),
     # así que se va con los ángulos enseñados y se compensa la pose del carrito girando la
     # base (J1): el desvío del carrito corre la cuna casi de costado respecto al brazo.
+    @staticmethod
+    def _j6_cerca(q, ref):
+        """Misma pose con la muñeca girada ±180° si así queda más cerca de ref (pinza simétrica)."""
+        q = list(q)
+        k = min((-180, 0, 180), key=lambda k: abs(q[5] + k - ref))
+        q[5] += k
+        return q
+
     def _cuna_angulos(self, pose):
         cu = self.p['puntos']['cuna']
         if not cu.get('angulos') or not cu.get('coords_pose1'):
             return None                                  # puntos viejos/simulados: por coordenadas
-        ref = cu['coords_pose1']                         # donde estaba la cuna al enseñar sus ángulos
-        obj = punto_cuna(cu['coords'], pose, self.cal)   # donde está ahora
+        dx, dy, dth = pose
+        ang_a = list(cu['angulos'])
+        arr = self.p['puntos'].get('cuna_arriba')
+        arr_a = list(arr['angulos']) if arr and arr.get('angulos') else None
+        pose_ref = list(cu['pose1'])
+        b = self.p['puntos'].get('cuna_b')               # 2a muestra con el carrito más a un lado
+        if b and abs(b['pose'][1] - pose_ref[1]) > 0.015:
+            # 04/12: el corrimiento LATERAL del carrito acerca/aleja la cuna del brazo y girar la
+            # base no lo corrige. Se enseñan 2 muestras (lado distinto) y se interpolan los ÁNGULOS.
+            f = (dy - pose_ref[1]) / (b['pose'][1] - pose_ref[1])
+            f = max(-0.5, min(1.5, f))
+            ang_b = self._j6_cerca(b['angulos'], ang_a[5])
+            ang_a = [x + f * (y - x) for x, y in zip(ang_a, ang_b)]
+            if arr_a and b.get('arriba'):
+                arr_b = self._j6_cerca(b['arriba'], arr_a[5])
+                arr_a = [x + f * (y - x) for x, y in zip(arr_a, arr_b)]
+            pose_ref = [pose_ref[0] + f * (b['pose'][0] - pose_ref[0]), dy,
+                        pose_ref[2] + f * (b['pose'][2] - pose_ref[2])]
+            print(f'  cuna: interpolo entre las 2 muestras (f={f:.2f})')
+        # lo que queda (adelante/atrás y giro) se corrige girando la base
+        ref = punto_cuna(cu['coords'], pose_ref, self.cal)
+        obj = punto_cuna(cu['coords'], (dx, dy, dth), self.cal)
         d1 = math.degrees(math.atan2(obj[1], obj[0]) - math.atan2(ref[1], ref[0]))
         d1 = (d1 + 180) % 360 - 180
         d1 = max(-MAX_GIRO_BASE_DEG, min(MAX_GIRO_BASE_DEG, d1))
-        ang = list(cu['angulos'])
-        ang[0] += d1
-        arr = self.p['puntos'].get('cuna_arriba')        # punto ~5 cm sobre la cuna (ángulos)
-        arr = list(arr['angulos']) if arr and arr.get('angulos') else None
-        if arr:
-            arr[0] += d1
+        ang_a[0] += d1 + AJUSTE_BASE_DEG
+        if arr_a:
+            arr_a[0] += d1 + AJUSTE_BASE_DEG
         print(f'  cuna: base {d1:+.1f}° (radial {math.hypot(*obj[:2]) - math.hypot(*ref[:2]):+.0f} mm sin corregir)'
-              + ('' if arr else '  [sin cuna_arriba: al salir puede arrastrar el cubo]'))
-        return ang, arr
+              + ('' if arr_a else '  [sin cuna_arriba: al salir puede arrastrar el cubo]'))
+        return ang_a, arr_a
 
     def _alto(self, j1):
         """Brazo ESTIRADO hacia arriba, con la base girada a j1: así viaja sin chocar nada."""
         q = self.b.angulos()
-        self.b.ir_angulos([j1, 0, 0, 0, 0, q[5]], self.vel, tolerancia=5)
+        self.b.ir_angulos([j1, 0, 0, 0, 0, q[5]], self.vel, tolerancia=TOL_PASO_DEG)
 
     def _ir_a_cuna(self, arr):
         """Sube estirado donde está, gira SOLO la base hacia la cuna, y baja a 'cuna arriba'."""
         self._alto(self.b.angulos()[0])
         if arr:
             self._alto(arr[0])
-            self.b.ir_angulos(arr, self.vel)
+            self.b.ir_angulos(arr, self.vel, tolerancia=TOL_PASO_DEG)
 
-    def _salir_de_cuna(self, arr):
+    def _salir_de_cuna(self, arr, a_home=True):
         """Sube a 'cuna arriba', se estira hacia arriba sin girar, y recién gira a HOME."""
         if arr:
-            self.b.ir_angulos(arr, self.vel)
+            self.b.ir_angulos(arr, self.vel, tolerancia=TOL_PASO_DEG)
         self._alto(self.b.angulos()[0])
-        self.b.home(self.vel)
+        if a_home:
+            self.b.home(self.vel)
 
     @staticmethod
     def _cerca(arr, ang, f):
         """Ángulos a una fracción f del camino de 'arriba' a la cuna (f=1: la cuna)."""
         return [a + f * (b - a) for a, b in zip(arr, ang)] if arr else ang
 
+    def _alinear_pinza(self, ang, arr):
+        """La pinza es simétrica: girarla 180° da el mismo agarre. Elige la versión del
+        giro de la muñeca (J6) más cercana a la actual, para que no dé media vuelta."""
+        ref = self.b.angulos()[5]
+        base = (arr or ang)[5]
+        k = min((k for k in (-180, 0, 180) if abs(base + k) <= 165),
+                key=lambda k: abs(base + k - ref), default=0)
+        mover = lambda q: None if q is None else list(q[:5]) + [q[5] + k]   # noqa: E731
+        return mover(ang), mover(arr)
+
     def _tomar_cuna(self, angs):
-        ang, arr = angs
+        ang, arr = self._alinear_pinza(*angs)
         self.b.abrir()
         self._ir_a_cuna(arr)
-        self.b.ir_angulos(ang, min(self.vel or 30, 20))
+        self.b.ir_angulos(self._cerca(arr, ang, TOMAR_FRAC), min(self.vel or 30, 20))
         self.b.cerrar()
-        self._salir_de_cuna(arr)
+        self._salir_de_cuna(arr, a_home=False)            # sigue estirado: directo al depósito
 
-    def _dejar_cuna(self, angs):
-        ang, arr = angs
+    def _dejar_cuna(self, angs, a_home=True):
+        ang, arr = self._alinear_pinza(*angs)
         self._ir_a_cuna(arr)
         self.b.ir_angulos(self._cerca(arr, ang, SOLTAR_FRAC), min(self.vel or 30, 20))  # 1-2 cm antes del fondo
         self.b.abrir()
         self._salir_de_cuna(arr)
+
+    # ------------------------------------- depósito por ÁNGULOS (04/12)
+    # Detrás del brazo (lejos de la base) las coordenadas no responden: se llega como a la
+    # cuna, estirado arriba, girando solo la base, y bajando por un punto intermedio.
+    FRAC_ARRIBA = 0.3
+
+    def _dejar_por_angulos(self, p):
+        q = self._j6_cerca(p['angulos'], self.b.angulos()[5])
+        alto = [q[0], 0, 0, 0, 0, q[5]]
+        arr = [a + self.FRAC_ARRIBA * (b - a) for a, b in zip(q, alto)]   # algo más arriba, mismo plano
+        self._alto(self.b.angulos()[0])
+        self._alto(q[0])
+        self.b.ir_angulos(arr, self.vel, tolerancia=TOL_PASO_DEG)
+        self.b.ir_angulos(q, min(self.vel or 30, 25))
+        self.b.abrir()
+        self.b.ir_angulos(arr, self.vel, tolerancia=TOL_PASO_DEG)
+        self._alto(q[0])
+        if LLEVA[self.n]:
+            self.b.home(self.vel)                         # el almacén se toma desde HOME (coordenadas)
+
+    # ------------------------------------------------ PRE-AGARRE (04/12, pit <= 10 s)
+    # E1 toma la pieza del almacén ANTES de que llegue el carrito y espera estirada hacia
+    # arriba, ya girada hacia la cuna. En el pit solo baja, suelta y sube.
+    def preparar(self):
+        cu = self.p.get('puntos', {}).get('cuna', {})
+        if TRAE[self.n] is not None:                     # E2-E4: espera estirada sobre la cuna, pinza abierta
+            if cu.get('angulos'):
+                try:
+                    self.b.abrir()
+                    self._alto(cu['angulos'][0])
+                    print(f'  E{self.n}: esperando al carrito sobre la cuna')
+                except Exception as e:                   # noqa: BLE001
+                    print(f'  E{self.n}: no pude esperar sobre la cuna ({e})')
+            return
+        if not LLEVA[self.n] or self.en_mano:
+            return
+        if not cu.get('angulos') or 'almacen' not in self.p.get('puntos', {}):
+            return
+        try:
+            self._tomar(self._punto('almacen', self.i_almacen))
+            self.i_almacen += 1
+            self._alto(cu['angulos'][0])
+            self.en_mano = True
+            print(f'  E{self.n}: pieza {LLEVA[self.n]} en la pinza, esperando al carrito')
+        except Exception as e:                               # noqa: BLE001
+            print(f'  E{self.n}: no pude pre-agarrar ({e}); la tomo en el pit')
+            try:
+                self.b.abrir()
+                self.b.home(min(self.vel or 30, 25))
+            except Exception:                                # noqa: BLE001
+                pass
+
+    def _al_deposito(self):
+        dep = self._punto('deposito', self.i_deposito)
+        if isinstance(dep, dict) and dep.get('angulos'):
+            self._dejar_por_angulos(dep)
+        else:
+            self._dejar(dep)
+        self.i_deposito += 1
+
+    def despues(self):
+        """Tras responder al carrito: vuelve a HOME y deja lista la próxima pieza."""
+        try:
+            if self.pendiente_deposito:                      # E4: deja en el depósito la pieza que quitó
+                self.pendiente_deposito = False
+                self._al_deposito()
+            self.b.home(self.vel)
+        except Exception as e:                               # noqa: BLE001
+            print(f'  E{self.n}: no pude volver a HOME: {e}')
+            return
+        self.preparar()
 
     # -------------------------------------------------------------- principal
     def cambiar(self, pose, pieza_trae):
@@ -195,14 +307,24 @@ class EstrategiaDeCambio:
         try:
             if esperada:                                     # 1) retira la pieza del carrito
                 self._tomar_cuna(ang) if ang else self._tomar(cuna)
-                self._dejar(self._punto('deposito', self.i_deposito))
-                self.i_deposito += 1
+                if LLEVA[self.n] or not ang:
+                    self._al_deposito()
+                else:
+                    self.pendiente_deposito = True           # E4: el carrito se va YA; deposita después
             if LLEVA[self.n]:                                # 2) coloca la pieza nueva
-                self._tomar(self._punto('almacen', self.i_almacen))
-                self.i_almacen += 1
-                self._dejar_cuna(ang) if ang else self._dejar(cuna)
-            self.b.home(self.vel)
+                if not self.en_mano:
+                    self._tomar(self._punto('almacen', self.i_almacen))
+                    self.i_almacen += 1
+                self.en_mano = False
+                if ang:
+                    self._dejar_cuna(ang, a_home=False)      # queda estirada arriba: el carrito ya puede irse
+                else:
+                    self._dejar(cuna)
+                    self.b.home(self.vel)
+            elif not self.pendiente_deposito:
+                self.b.home(self.vel)
         except Exception as e:                               # noqa: BLE001 -- nunca dejar el brazo a medias
+            self.en_mano = False
             try:
                 self.b.abrir()
                 self.b.home(min(self.vel or 30, 25))

@@ -126,8 +126,8 @@ class Brazo:
         self.mc.power_on()
         time.sleep(1.0)
 
-    def home(self, vel=None):
-        return self.ir_angulos(HOME_ANGULOS, vel)
+    def home(self, vel=None, tolerancia=3.0):
+        return self.ir_angulos(HOME_ANGULOS, vel, tolerancia=tolerancia)
 
 
 class BrazoSimulado:
@@ -173,5 +173,5 @@ class BrazoSimulado:
     def bloquear(self):
         pass
 
-    def home(self, vel=None):
-        return self.ir_angulos(HOME_ANGULOS, vel)
+    def home(self, vel=None, tolerancia=3.0):
+        return self.ir_angulos(HOME_ANGULOS, vel, tolerancia=tolerancia)
