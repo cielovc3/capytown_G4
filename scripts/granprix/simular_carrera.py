@@ -24,6 +24,9 @@ from pit import Pit, origen_dock  # noqa: E402
 from puente_mqtt import PuenteCarro  # noqa: E402
 
 
+BATERIA_SIM = 12.3   # V, valor fijo del simulador (en el carro real se lee del robot)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--broker', default='localhost')
@@ -44,11 +47,16 @@ def main():
     print('Esperando la largada de Race Control...' if not a.sin_largada else 'Sin esperar largada.')
     while tr.estado not in ('FIN', 'FALLA'):
         time.sleep(dt / a.rapidez)
+        if puente.tomar_reinicio():                    # botón "reiniciar_vuelta": de vuelta antes de D1
+            tr.reiniciar_vuelta(t)
+            X, Y, TH = -0.45, 0.03, math.radians(3)
+            print('  [tablero] vuelta reiniciada')
         if not puente.puede_moverse():
             if puente.motivo_parado() != motivo:
                 motivo = puente.motivo_parado()
                 print('  [parado]', motivo)
-            puente.telemetria(estado='PARADO', vuelta=tr.vuelta_n, pieza=tr.pieza)
+            puente.telemetria(estado='ESTOP' if puente.estop else 'PARADO', vuelta=tr.vuelta_n, dock=tr.dock,
+                              pieza=tr.pieza, bateria=BATERIA_SIM, pit=tr.ultimo_pit())
             continue
         motivo = ''
         Xd, Yd, psi = origen_dock(tr.dock)
@@ -71,7 +79,8 @@ def main():
         ox += 1.02 * v * dt * math.cos(oth); oy += 1.02 * v * dt * math.sin(oth); oth = tramo.norm(oth + w * dt)
         t += dt
         puente.telemetria(pose={'x': round(ox, 3), 'y': round(oy, 3), 'th': round(oth, 3)}, velocidad=round(v, 3),
-                          vuelta=tr.vuelta_n, estado=tr.estado, dock=tr.dock, pieza=tr.pieza)
+                          vuelta=tr.vuelta_n, estado=tr.estado, dock=tr.dock, pieza=tr.pieza,
+                          bateria=BATERIA_SIM, pit=tr.ultimo_pit())
         if (tr.estado, tr.dock) != previo:
             print(f'  -> {tr.estado} (D{tr.dock})  pieza a bordo: {tr.pieza}  {tr.aviso}', flush=True)
             previo = (tr.estado, tr.dock)

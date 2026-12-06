@@ -4,6 +4,7 @@
            granprix/carrera/bandera           verde / roja
            granprix/eqNN/turno                autorizado (retenido)
            granprix/estacion/+/resultado      respuesta de la estación a nuestra solicitud
+           granprix/eqNN/comando              botones del tablero: estop, reset, reiniciar_vuelta, iniciar
   publica  granprix/eqNN/telemetria           hasta 5 Hz (también es el latido del carrito)
            granprix/eqNN/evento               pit_ok, reintento, intervencion
            granprix/eqNN/vuelta               numero, t_inicio, t_fin, estaciones
@@ -11,6 +12,11 @@
 
 Reglas del reto: el carrito solo corre en fase "carrera" con su equipo en la tanda, se detiene con
 bandera roja y si pierde el broker más de 1,5 s. Todo lo enviado y recibido va a csv/mensajes_<fecha>.csv.
+
+Botones del tablero (05/12): E-STOP deja el carrito quieto (enclavado) hasta "reset" o "iniciar";
+"reset" quita el E-STOP pero el carrito sigue quieto hasta "iniciar"; "reiniciar_vuelta" lo deja quieto
+y pide a tramo.py volver a empezar la vuelta desde E1 (se reposiciona a mano y se pulsa "iniciar").
+La intervención la publica el propio tablero en eqNN/evento: aquí no se repite.
 """
 import csv
 import json
@@ -32,13 +38,17 @@ def nuevo_cliente(nombre):
 
 
 class PuenteCarro:
-    def __init__(self, equipo, broker, puerto=1883, carpeta_csv='csv', exigir_carrera=True):
+    def __init__(self, equipo, broker, puerto=1883, carpeta_csv='csv', exigir_carrera=True, esperar_iniciar=False):
         self.eq = int(equipo)
         self.pre = f'{RAIZ}/eq{self.eq:02d}'
         self.exigir_carrera = exigir_carrera
         self.fase, self.equipos, self.autorizado, self.roja = None, [], None, False
         self.conectado, self.t_desconexion = False, 0.0
         self.resultados = {}                     # estacion -> último resultado nuestro
+        self.estop = False                       # E-STOP del tablero (enclavado)
+        self.listo = not esperar_iniciar         # False: quieto hasta el botón "iniciar"
+        self.reinicio = False                    # "reiniciar_vuelta" pendiente (lo toma tramo.py)
+        self.comandos = []                       # (hora, acción) recibidas, para intervenciones
         self.t_tele = 0.0
         self.lock = threading.Lock()
         os.makedirs(carpeta_csv, exist_ok=True)
@@ -57,7 +67,8 @@ class PuenteCarro:
     def _conectado(self, c, *args):
         self.conectado = True
         c.subscribe([(f'{RAIZ}/carrera/estado', 1), (f'{RAIZ}/carrera/bandera', 1),
-                     (f'{self.pre}/turno', 1), (f'{RAIZ}/estacion/+/resultado', 1)])
+                     (f'{self.pre}/turno', 1), (f'{RAIZ}/estacion/+/resultado', 1),
+                     (f'{self.pre}/comando', 1)])
 
     def _desconectado(self, *args):
         self.conectado = False
@@ -85,9 +96,33 @@ class PuenteCarro:
             self.roja = d.get('bandera') == 'roja'
         elif msg.topic == f'{self.pre}/turno':
             self.autorizado = bool(d.get('autorizado'))
+        elif msg.topic == f'{self.pre}/comando':
+            self._comando(d)
         elif msg.topic.endswith('/resultado') and d.get('equipo') == self.eq:
             n = int(msg.topic.split('/')[2])
             self.resultados[n] = d
+
+    def _comando(self, d):
+        if d.get('equipo') not in (None, self.eq):
+            return
+        accion = d.get('accion')
+        if accion == 'estop':
+            self.estop = True
+        elif accion == 'reset':
+            self.estop, self.listo = False, False
+        elif accion == 'iniciar':
+            self.estop, self.listo = False, True
+        elif accion == 'reiniciar_vuelta':
+            self.listo, self.reinicio = False, True
+        else:
+            return
+        self.comandos.append((time.time(), accion))
+        print(f'  [tablero] {accion}', flush=True)
+
+    def tomar_reinicio(self):
+        """True una sola vez por cada "reiniciar_vuelta" recibido."""
+        r, self.reinicio = self.reinicio, False
+        return r
 
     def _pub(self, topico, qos=1, **campos):
         texto = json.dumps({'v': 1, 'ts': time.time(), **campos})
@@ -100,6 +135,8 @@ class PuenteCarro:
 
     def puede_moverse(self):
         """True si el carrito puede moverse ahora mismo."""
+        if self.estop or not self.listo:
+            return False
         if not self.broker_ok() or self.roja:
             return False
         if not self.exigir_carrera:
@@ -109,6 +146,10 @@ class PuenteCarro:
         return self.fase == 'carrera' and self.eq in self.equipos
 
     def motivo_parado(self):
+        if self.estop:
+            return 'E-STOP (tablero): esperando "reset" o "iniciar"'
+        if not self.listo:
+            return 'esperando el botón "iniciar" del tablero'
         if not self.broker_ok():
             return 'sin broker'
         if self.roja:

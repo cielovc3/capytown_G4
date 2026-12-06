@@ -11,6 +11,10 @@ Por cada dock imprime el error ANTES y DESPUES del acople, y el giro y la
 distancia planificados. En cada dock hace el PIT (pit.py): reset de pose,
 recalibracion de cd y ca y una fila en csv/pits_<fecha>.csv.
 Ctrl+C frena. CSV en csv/tramo_<fecha>.csv.
+
+Con MQTT (-p broker:=IP) obedece los botones del tablero (puente_mqtt.py): E-STOP, reset,
+reiniciar_vuelta e iniciar. -p esperar_iniciar:=true: no arranca hasta el botón "iniciar".
+La telemetría incluye la batería (V) y el error de odometría del último pit.
 """
 import csv
 import math
@@ -33,7 +37,7 @@ def norm(a):
 
 D_TAG = 0.40     # m, del tag a la cruz del dock
 C_F = 0.134      # m, de la camara al centro del carrito (medido 01/12)
-T_ESPERA_ESTACION = 25.0   # s maximo esperando el resultado de una estacion
+T_ESPERA_ESTACION = 45.0   # s maximo esperando el resultado de una estacion
 YAW_CAM = math.radians(0.5)   # cuanto mira la camara a la IZQUIERDA del eje (igual que camara_apriltag)
 
 
@@ -114,6 +118,7 @@ class Tramos:
         self.vuelta_n = 0                            # vuelta actual (empieza en E1)
         self.vuelta_t0 = None                        # hora (reloj comun) en que empezo la vuelta
         self.aviso = ''                              # ultimo aviso de la estacion
+        self.tramos_vuelta = 0                       # tramos hechos desde que se abrio la vuelta en E1
 
     def _ir(self, estado, t):
         self.estado, self.t_estado = estado, t
@@ -268,6 +273,7 @@ class Tramos:
             if self.dock == 1 and self.vuelta_t0 is None:         # E1 abre una vuelta nueva
                 self.vuelta_n += 1
                 self.vuelta_t0 = time.time()
+                self.tramos_vuelta = 0
             dx, dy, dth = self.acople.despues
             self.puente.solicitar(self.dock, dx, dy, dth, self.pieza)
             self.sol = (t, 1)
@@ -288,6 +294,32 @@ class Tramos:
                 return False
             return True                                           # sigue: esa vuelta no sera valida
         return False
+
+    def reiniciar_vuelta(self, t):
+        """Botón "reiniciar_vuelta" del tablero: se aborta la vuelta en curso y se empieza otra vez
+        desde E1. El carrito queda quieto; se lo pone a mano antes de D1 y se pulsa "iniciar"."""
+        if self.vuelta_t0 is not None:               # la vuelta se repite: devuelve sus tramos
+            self.restantes += self.tramos_vuelta
+            self.vuelta_n -= 1                       # E1 la vuelve a abrir con el mismo numero
+            self.vuelta_t0 = None
+        self.tramos_vuelta = 0
+        self.dock, self.pieza = 1, None              # E1 espera el carrito vacio
+        self.acople = Acople()
+        self.estado, self.t_estado, self.t_llegada = 'ACOPLE', t, t
+        self.ult = self.yaw_eje = self.muestras_sesgo = self.sol = self.chk = None
+        self.desfase, self.post, self.w_cmd = [], [], 0.0
+        if self.pit is not None:
+            # el carrito se reposiciona a mano: sin prediccion (ancla) ni escalas con ese tramo
+            self.pit.previo = self.pit.fila = self.pit.ancla = None
+        self.aviso = 'vuelta reiniciada desde el tablero'
+
+    def ultimo_pit(self):
+        """Error de odometria del ultimo pit, para el tablero (o None)."""
+        if self.pit is None or not self.pit.filas:
+            return None
+        f = self.pit.filas[-1]
+        r = lambda v: None if v is None else round(v, 1)   # noqa: E731
+        return {'dock': f['dock'], 'antes_cm': r(f.get('odom_antes_cm')), 'despues_cm': r(f.get('odom_despues_cm'))}
 
     def _medir_giro(self, yaw, cuando):
         """Guarda cuanto se giro segun el giroscopio y segun la odometria."""
@@ -329,6 +361,7 @@ class Tramos:
         self.registro[-1].update(phi=math.degrees(self.phi), L=self.L)
         self.dock = self.dock % 4 + 1
         self.restantes -= 1
+        self.tramos_vuelta += 1
         self.w_cmd = 0.0
         self.chk = None
         self._ir('GIRO', t)
@@ -355,6 +388,8 @@ def main():
     node.declare_parameter('broker', '')            # IP del broker MQTT ('' = sin MQTT, estacion simulada)
     node.declare_parameter('equipo', 4)             # numero de equipo del contrato (eqNN)
     node.declare_parameter('sin_largada', False)    # True: no espera la fase carrera (pruebas)
+    node.declare_parameter('esperar_iniciar', False)  # True: quieto hasta el boton "iniciar" del tablero
+    node.declare_parameter('topico_bateria', '/battery')  # si no existe, se busca uno con 'batt'/'volt'
     pub = node.create_publisher(Twist, '/cmd_vel', 10)
     tr = Tramos(int(node.get_parameter('dock_inicial').value), int(node.get_parameter('tramos').value),
                 giro_extra=math.radians(float(node.get_parameter('giro_extra_deg').value)),
@@ -365,7 +400,8 @@ def main():
     if broker:
         from puente_mqtt import PuenteCarro
         tr.puente = PuenteCarro(int(node.get_parameter('equipo').value), broker,
-                                exigir_carrera=not bool(node.get_parameter('sin_largada').value))
+                                exigir_carrera=not bool(node.get_parameter('sin_largada').value),
+                                esperar_iniciar=bool(node.get_parameter('esperar_iniciar').value))
         node.get_logger().info(f'MQTT: broker {broker}, equipo {tr.puente.eq:02d}')
     global YAW_CAM
     YAW_CAM = math.radians(float(node.get_parameter('yaw_cam_deg').value))
@@ -400,12 +436,63 @@ def main():
         imu_t['prev'], imu_t['sello'] = ahora, sello
         tr.imu(m.angular_velocity.z, dt)
 
+    # ---- bateria: el topico y su tipo cambian segun la imagen del robot; se busca solo
+    bat = {'v': None, 'sub': None, 't': -1e9}
+    pedido_bat = str(node.get_parameter('topico_bateria').value)
+
+    def a_voltios(m):
+        v = getattr(m, 'voltage', None)
+        if v is None:
+            v = getattr(m, 'data', None)
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            return None
+        if v > 100:
+            v /= 100.0                               # centivoltios
+        elif v > 30:
+            v /= 10.0                                # decivoltios (p. ej. 124 = 12.4 V)
+        return round(v, 2) if 3.0 < v < 30.0 else None
+
+    def on_bat(m):
+        v = a_voltios(m)
+        if v is not None:
+            bat['v'] = v
+
+    def buscar_bateria(ahora):
+        if bat['sub'] is not None or ahora - bat['t'] < 2.0:
+            return
+        bat['t'] = ahora
+        import importlib
+        try:
+            lista = node.get_topic_names_and_types()
+        except Exception:                            # noqa: BLE001
+            return
+        candidatos = [x for x in lista if x[0] == pedido_bat] or \
+                     [x for x in lista if 'batt' in x[0].lower() or 'volt' in x[0].lower()]
+        for nombre, tipos in candidatos:
+            for tipo in tipos:
+                paq, _, clase = tipo.partition('/msg/')
+                if paq not in ('std_msgs', 'sensor_msgs'):
+                    continue
+                try:
+                    msg = getattr(importlib.import_module(f'{paq}.msg'), clase)
+                except (ImportError, AttributeError):
+                    continue
+                bat['sub'] = node.create_subscription(msg, nombre, on_bat, qos_profile_sensor_data)
+                print(f'  bateria: {nombre} ({tipo})', flush=True)
+                return
+
     def on_tag(m):
         d = list(m.data)
         st['tag'] = (d[0], d[1], d[2], d[3], d[4], d[6]) if len(d) >= 7 else tuple(d[:4])
 
     def loop():
         t_real = time.monotonic() - t0
+        buscar_bateria(t_real)
+        if tr.puente is not None and tr.puente.tomar_reinicio():
+            tr.reiniciar_vuelta((st['parado_desde'] if st['parado_desde'] is not None else t_real) - st['pausa'])
+            print('  [tablero] vuelta reiniciada: pon el carrito antes de D1 y pulsa "iniciar"', flush=True)
         tag, st['tag'] = st['tag'], None
         odom = st['odom'] if t_real - st['odom_t'] < 0.5 else None   # sin /odom reciente => quieto
         if tr.puente is not None and not tr.puente.puede_moverse():
@@ -417,7 +504,8 @@ def main():
                 print(f'  [parado] {motivo}')
                 st['motivo'] = motivo
             pub.publish(Twist())
-            tr.puente.telemetria(estado='PARADO', vuelta=tr.vuelta_n, pieza=tr.pieza)
+            tr.puente.telemetria(estado='ESTOP' if tr.puente.estop else 'PARADO', vuelta=tr.vuelta_n,
+                                 dock=tr.dock, pieza=tr.pieza, bateria=bat['v'], pit=tr.ultimo_pit())
             return
         if st['parado_desde'] is not None:
             st['pausa'] += t_real - st['parado_desde']
@@ -430,7 +518,8 @@ def main():
             tr.puente.telemetria(pose=None if o is None else {'x': round(o[0], 3), 'y': round(o[1], 3),
                                                               'th': round(o[2], 3)},
                                  velocidad=round(v, 3), w=round(w, 3), vuelta=tr.vuelta_n, estado=tr.estado,
-                                 dock=tr.dock, pieza=tr.pieza, cd=round(tr.cd, 4), ca=round(tr.ca, 4))
+                                 dock=tr.dock, pieza=tr.pieza, cd=round(tr.cd, 4), ca=round(tr.ca, 4),
+                                 bateria=bat['v'], pit=tr.ultimo_pit())
         tw = Twist()
         tw.linear.x, tw.angular.z = float(v), float(w)
         pub.publish(tw)
