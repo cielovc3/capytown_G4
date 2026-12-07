@@ -346,9 +346,10 @@ class Servidor:
         ts = time.time()
         base = {'v': 1, 'ts': ts, 'equipo': self.a.equipo}
         self.c.publish(f'{self.tab.pre}/comando', json.dumps({**base, 'accion': accion, 'origen': 'tablero'}), qos=1)
-        self.c.publish(f'{self.tab.pre}/evento', json.dumps({**base, 'tipo': 'intervencion', 'subtipo': 'web',
-                                                              'declarada': True, 'origen': 'tablero',
-                                                              'accion': accion}), qos=1)
+        if accion != 'iniciar':             # reto §6: pulsar «Iniciar» no es intervención (05/12)
+            self.c.publish(f'{self.tab.pre}/evento', json.dumps({**base, 'tipo': 'intervencion', 'subtipo': 'web',
+                                                                  'declarada': True, 'origen': 'tablero',
+                                                                  'accion': accion}), qos=1)
         with self.tab.lock:                  # efecto inmediato en la pantalla (el eco lo confirma)
             if accion == 'estop':
                 self.tab.estop = True

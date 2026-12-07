@@ -10,7 +10,8 @@ Necesita corriendo: bringup (odometria hibrida) y camara_apriltag.py.
 Por cada dock imprime el error ANTES y DESPUES del acople, y el giro y la
 distancia planificados. En cada dock hace el PIT (pit.py): reset de pose,
 recalibracion de cd y ca y una fila en csv/pits_<fecha>.csv.
-Ctrl+C frena. CSV en csv/tramo_<fecha>.csv.
+Ctrl+C frena. Todo queda en csv/tanda_<fecha>/ (evidencias.py): tramo.csv, sensores.csv, vueltas.csv,
+pits.csv, intervenciones.csv y mensajes.csv. Publica /pit/medicion y /pit/calibracion para el bag.
 
 Con MQTT (-p broker:=IP) obedece los botones del tablero (puente_mqtt.py): E-STOP, reset,
 reiniciar_vuelta e iniciar. -p esperar_iniciar:=true: no arranca hasta el botón "iniciar".
@@ -24,6 +25,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from acople_tag import Acople  # noqa: E402
+from evidencias import Evidencias  # noqa: E402
 from pit import Pit  # noqa: E402
 
 
@@ -119,6 +121,9 @@ class Tramos:
         self.vuelta_t0 = None                        # hora (reloj comun) en que empezo la vuelta
         self.aviso = ''                              # ultimo aviso de la estacion
         self.tramos_vuelta = 0                       # tramos hechos desde que se abrio la vuelta en E1
+        self.pit_ok = True                           # la estacion respondio ok en este pit
+        self.al_llegada = None                       # funcion(dock): acople terminado (evidencia)
+        self.al_pit = None                           # funcion(dock, ok, fila de pits.csv): pit cerrado
 
     def _ir(self, estado, t):
         self.estado, self.t_estado = estado, t
@@ -157,6 +162,8 @@ class Tramos:
                     return 0.0, 0.0
                 if self.pit is not None:
                     self.pit.inicio(t, self.dock, odom, self.acople, self.t_llegada)   # error antes + RESET
+                if self.al_llegada is not None:
+                    self.al_llegada(self.dock)
                 if self.puente is not None and self.restantes == 0:
                     self.estado = 'FIN'                     # llegada final: la vuelta ya se cerro en E4
                     return 0.0, 0.0
@@ -182,10 +189,12 @@ class Tramos:
                 return 0.0, 0.0
             if self.pit is not None:
                 giro = None if self.ang_imu is None else self.ang_imu * self.gyro_scale
-                self.pose_pit = self.pit.fin(t, odom, self.post, self.dock, self.acople.despues, giro)
+                self.pose_pit = self.pit.fin(t, odom, self.post, self.dock, self.acople.despues, giro, self.pieza)
                 self.cd, self.ca = self.pit.cd, self.pit.ca           # escalas recalibradas
             else:
                 self.pose_pit = self.acople.despues
+            if self.al_pit is not None:
+                self.al_pit(self.dock, self.pit_ok, self.pit.filas[-1] if self.pit is not None else None)
             if self.puente is not None and self.dock == 4 and self.vuelta_t0 is not None:
                 self.puente.vuelta(self.vuelta_n, self.vuelta_t0, time.time())   # cerro la vuelta E1..E4
                 self.vuelta_t0 = None
@@ -268,6 +277,7 @@ class Tramos:
     def _estacion_lista(self, t):
         """Sin MQTT: espera t_estacion. Con MQTT: pide el cambio a la estacion y espera su resultado."""
         if self.puente is None:
+            self.pit_ok = True
             return t - self.t_estado >= self.t_estacion
         if self.sol is None:
             if self.dock == 1 and self.vuelta_t0 is None:         # E1 abre una vuelta nueva
@@ -283,6 +293,7 @@ class Tramos:
             self.pieza = r.get('pieza_dejo')
             self.puente.evento('pit_ok', estacion=self.dock)
             self.aviso = ''
+            self.pit_ok = True
             return True
         vencido = t - self.sol[0] > T_ESPERA_ESTACION
         if r is not None or vencido:                              # rechazo o sin respuesta
@@ -292,6 +303,7 @@ class Tramos:
                 self.puente.solicitar(self.dock, dx, dy, dth, self.pieza)
                 self.sol = (t, self.sol[1] + 1)
                 return False
+            self.pit_ok = False
             return True                                           # sigue: esa vuelta no sera valida
         return False
 
@@ -391,24 +403,38 @@ def main():
     node.declare_parameter('esperar_iniciar', False)  # True: quieto hasta el boton "iniciar" del tablero
     node.declare_parameter('topico_bateria', '/battery')  # si no existe, se busca uno con 'batt'/'volt'
     pub = node.create_publisher(Twist, '/cmd_vel', 10)
+    pub_med = node.create_publisher(Float32MultiArray, '/pit/medicion', 10)     # para el bag
+    pub_cal = node.create_publisher(Float32MultiArray, '/pit/calibracion', 10)
+    ev = Evidencias()
     tr = Tramos(int(node.get_parameter('dock_inicial').value), int(node.get_parameter('tramos').value),
                 giro_extra=math.radians(float(node.get_parameter('giro_extra_deg').value)),
                 pausa_giro=float(node.get_parameter('pausa_giro').value),
                 t_estacion=float(node.get_parameter('t_estacion').value),
-                pit=Pit(int(node.get_parameter('dock_inicial').value)))
+                pit=Pit(int(node.get_parameter('dock_inicial').value), ruta=ev.ruta('pits.csv')))
     broker = str(node.get_parameter('broker').value)
     if broker:
         from puente_mqtt import PuenteCarro
         tr.puente = PuenteCarro(int(node.get_parameter('equipo').value), broker,
                                 exigir_carrera=not bool(node.get_parameter('sin_largada').value),
-                                esperar_iniciar=bool(node.get_parameter('esperar_iniciar').value))
+                                esperar_iniciar=bool(node.get_parameter('esperar_iniciar').value),
+                                ruta_mensajes=ev.ruta('mensajes.csv'))
+        tr.puente.al_intervenir = lambda ts, tipo, origen, desc: ev.intervencion(tipo, origen, desc, ts)
         node.get_logger().info(f'MQTT: broker {broker}, equipo {tr.puente.eq:02d}')
     global YAW_CAM
     YAW_CAM = math.radians(float(node.get_parameter('yaw_cam_deg').value))
     node.get_logger().info(f'giro_extra = {tr.giro_extra * 57.2958:.1f} deg por giro, '
                            f'yaw_cam = {math.degrees(YAW_CAM):.1f} deg')
-    os.makedirs('csv', exist_ok=True)
-    ruta = time.strftime('csv/tramo_%Y%m%d_%H%M%S.csv')
+    ruta = ev.ruta('tramo.csv')
+
+    def al_pit(dock, ok, fila):
+        ev.pit(dock, ok)
+        if fila is not None:
+            g = lambda k: float('nan') if fila.get(k) is None else float(fila[k])   # noqa: E731
+            pub_med.publish(Float32MultiArray(data=[float(dock), g('acople_despues_cm'), g('acople_despues_deg'),
+                                                    g('odom_antes_cm'), g('odom_despues_cm'), g('t_pit_s')]))
+            pub_cal.publish(Float32MultiArray(data=[float(dock), float(tr.cd), float(tr.ca)]))
+    tr.al_llegada = ev.llegada
+    tr.al_pit = al_pit
     f = open(ruta, 'w', newline='')
     out = csv.writer(f)
     out.writerow(['t', 'estado', 'dock', 'x', 'y', 'yaw', 'tag_id', 'dx', 'dy', 'dth', 'v', 'w', 'imu_deg'])
@@ -422,7 +448,7 @@ def main():
         st['odom'] = (p.position.x, p.position.y, yaw)
         st['odom_t'] = time.monotonic() - t0
 
-    imu_t = {'prev': None}
+    imu_t = {'prev': None, 'ult': None}
 
     def on_imu(m):
         # dt con la hora del mensaje (como giro_imu_prueba.py); si es invalida, hora de llegada
@@ -435,6 +461,8 @@ def main():
                 dt = ahora - imu_t['prev']
         imu_t['prev'], imu_t['sello'] = ahora, sello
         tr.imu(m.angular_velocity.z, dt)
+        a, g = m.linear_acceleration, m.angular_velocity
+        imu_t['ult'] = (a.x, a.y, a.z, g.x, g.y, g.z)
 
     # ---- bateria: el topico y su tipo cambian segun la imagen del robot; se busca solo
     bat = {'v': None, 'sub': None, 't': -1e9}
@@ -492,6 +520,7 @@ def main():
         buscar_bateria(t_real)
         if tr.puente is not None and tr.puente.tomar_reinicio():
             tr.reiniciar_vuelta((st['parado_desde'] if st['parado_desde'] is not None else t_real) - st['pausa'])
+            ev.reiniciar_vuelta()
             print('  [tablero] vuelta reiniciada: pon el carrito antes de D1 y pulsa "iniciar"', flush=True)
         tag, st['tag'] = st['tag'], None
         odom = st['odom'] if t_real - st['odom_t'] < 0.5 else None   # sin /odom reciente => quieto
@@ -504,6 +533,7 @@ def main():
                 print(f'  [parado] {motivo}')
                 st['motivo'] = motivo
             pub.publish(Twist())
+            ev.sensores(st['odom'], 0.0, 0.0, imu_t['ult'], bat['v'])
             tr.puente.telemetria(estado='ESTOP' if tr.puente.estop else 'PARADO', vuelta=tr.vuelta_n,
                                  dock=tr.dock, pieza=tr.pieza, bateria=bat['v'], pit=tr.ultimo_pit())
             return
@@ -523,6 +553,7 @@ def main():
         tw = Twist()
         tw.linear.x, tw.angular.z = float(v), float(w)
         pub.publish(tw)
+        ev.sensores(st['odom'], v, w, imu_t['ult'], bat['v'])
         o = st['odom'] or (float('nan'),) * 3
         out.writerow([f'{t:.3f}', tr.estado, tr.dock] + [f'{x:.4f}' for x in o]
                      + ([f'{x:.4f}' for x in tag[:4]] if tag else ['', '', '', '']) + [f'{v:.3f}', f'{w:.3f}',
@@ -548,6 +579,7 @@ def main():
             pub.publish(Twist())
             time.sleep(0.05)
         f.close()
+        ev.cerrar()
         fmt = lambda p: 'sin dato' if p is None else f'dx={p[0]*100:+.1f} dy={p[1]*100:+.1f} cm dth={p[2]:+.1f} deg'
         print(f'\n{tr.estado} {tr.motivo}')
         for r in tr.registro:
@@ -560,6 +592,7 @@ def main():
         print()
         for linea in tr.pit.resumen():
             print(linea)
+        print(f'  Evidencia en {ev.carpeta}/')
         if tr.puente is not None:
             print(f'  MQTT: {tr.vuelta_n} vuelta(s) iniciadas, pieza a bordo {tr.pieza}. {tr.aviso}')
             tr.puente.cerrar()

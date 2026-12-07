@@ -57,7 +57,7 @@ class Pit:
     COLUMNAS = ['vuelta', 'dock', 't_llegada_s', 't_acople_s', 't_pit_s', 'reintentos',
                 'acople_antes_cm', 'acople_despues_cm', 'acople_despues_deg',
                 'odom_antes_cm', 'odom_antes_deg', 'odom_despues_cm', 'odom_despues_deg',
-                'mejora_pct', 'cd_obs', 'ca_obs', 'cd', 'ca']
+                'mejora_pct', 'cd_obs', 'ca_obs', 'cd', 'ca', 'pieza']
 
     def __init__(self, dock_inicial=1, lado=2.0, alfa=ALFA, cd=1.0, ca=1.0, ruta=None):
         self.dock0, self.lado, self.alfa = dock_inicial, lado, alfa
@@ -105,7 +105,7 @@ class Pit:
                          acople_despues_deg=abs(acople.despues[2]),
                          odom_antes_cm=e_cm, odom_antes_deg=e_deg)
 
-    def fin(self, t, odom, medidas, dock, despues, giro=None):
+    def fin(self, t, odom, medidas, dock, despues, giro=None, pieza=None):
         """Tras la estacion: segunda medida, error despues, re-reset y escalas. Devuelve la pose (dock).
         giro = angulo acumulado del giroscopio (rad, sin sesgo) o None."""
         pose = promedio(medidas) if len(medidas) >= 3 else despues
@@ -138,7 +138,7 @@ class Pit:
                     if RANGO_OBS[0] < f['ca_obs'] < RANGO_OBS[1]:
                         self.ca += self.alfa * (f['ca_obs'] - self.ca)
         self.previo = (odom, real, giro)
-        f.update(cd=self.cd, ca=self.ca)
+        f.update(cd=self.cd, ca=self.ca, pieza=pieza or '')
         self.filas.append(f)
         with open(self.ruta, 'a', newline='') as fh:
             csv.writer(fh).writerow(['' if f.get(c) is None else

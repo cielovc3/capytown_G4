@@ -38,7 +38,8 @@ def nuevo_cliente(nombre):
 
 
 class PuenteCarro:
-    def __init__(self, equipo, broker, puerto=1883, carpeta_csv='csv', exigir_carrera=True, esperar_iniciar=False):
+    def __init__(self, equipo, broker, puerto=1883, carpeta_csv='csv', exigir_carrera=True, esperar_iniciar=False,
+                 ruta_mensajes=None):
         self.eq = int(equipo)
         self.pre = f'{RAIZ}/eq{self.eq:02d}'
         self.exigir_carrera = exigir_carrera
@@ -49,10 +50,11 @@ class PuenteCarro:
         self.listo = not esperar_iniciar         # False: quieto hasta el botón "iniciar"
         self.reinicio = False                    # "reiniciar_vuelta" pendiente (lo toma tramo.py)
         self.comandos = []                       # (hora, acción) recibidas, para intervenciones
+        self.al_intervenir = None                # función(ts, tipo, origen, descripcion): evidencia
         self.t_tele = 0.0
         self.lock = threading.Lock()
         os.makedirs(carpeta_csv, exist_ok=True)
-        self.f = open(time.strftime(f'{carpeta_csv}/mensajes_%Y%m%d_%H%M%S.csv'), 'w', newline='')
+        self.f = open(ruta_mensajes or time.strftime(f'{carpeta_csv}/mensajes_%Y%m%d_%H%M%S.csv'), 'w', newline='')
         self.log = csv.writer(self.f)
         self.log.writerow(['t', 'direccion', 'topico', 'contenido'])
         self.c = nuevo_cliente(f'carrito-eq{self.eq:02d}')
@@ -68,7 +70,7 @@ class PuenteCarro:
         self.conectado = True
         c.subscribe([(f'{RAIZ}/carrera/estado', 1), (f'{RAIZ}/carrera/bandera', 1),
                      (f'{self.pre}/turno', 1), (f'{RAIZ}/estacion/+/resultado', 1),
-                     (f'{self.pre}/comando', 1)])
+                     (f'{self.pre}/comando', 1), (f'{self.pre}/evento', 1)])
 
     def _desconectado(self, *args):
         self.conectado = False
@@ -96,6 +98,13 @@ class PuenteCarro:
             self.roja = d.get('bandera') == 'roja'
         elif msg.topic == f'{self.pre}/turno':
             self.autorizado = bool(d.get('autorizado'))
+        elif msg.topic == f'{self.pre}/evento' and d.get('tipo') == 'intervencion':
+            if self.al_intervenir is not None:   # la declara el tablero (web) u otro origen
+                desc = d.get('accion') or d.get('detalle') or ''
+                if not d.get('declarada', True):
+                    desc += ' (no declarada)'
+                self.al_intervenir(d.get('ts', time.time()), d.get('subtipo') or 'web',
+                                   'web' if d.get('origen') == 'tablero' else (d.get('origen') or 'web'), desc)
         elif msg.topic == f'{self.pre}/comando':
             self._comando(d)
         elif msg.topic.endswith('/resultado') and d.get('equipo') == self.eq:

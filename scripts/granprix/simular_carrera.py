@@ -21,6 +21,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tramo  # noqa: E402
 from pit import Pit, origen_dock  # noqa: E402
+from evidencias import Evidencias  # noqa: E402
 from puente_mqtt import PuenteCarro  # noqa: E402
 
 
@@ -37,8 +38,12 @@ def main():
     a = ap.parse_args()
     random.seed(1)
     tramo.T_ESPERA_ESTACION = 25.0 * a.rapidez       # la espera es en tiempo simulado
-    puente = PuenteCarro(a.equipo, a.broker, exigir_carrera=not a.sin_largada)
-    tr = tramo.Tramos(1, 4 * a.vueltas, pit=Pit(1), puente=puente)
+    ev = Evidencias()
+    puente = PuenteCarro(a.equipo, a.broker, exigir_carrera=not a.sin_largada, ruta_mensajes=ev.ruta('mensajes.csv'))
+    puente.al_intervenir = lambda ts, tipo, origen, desc: ev.intervencion(tipo, origen, desc, ts)
+    tr = tramo.Tramos(1, 4 * a.vueltas, pit=Pit(1, ruta=ev.ruta('pits.csv')), puente=puente)
+    tr.al_llegada = ev.llegada
+    tr.al_pit = lambda dock, ok, fila: ev.pit(dock, ok)
     yc = tramo.YAW_CAM
     X, Y, TH = -0.45, 0.03, math.radians(3)            # parte cerca de D1
     ox = oy = oth = 0.0
@@ -49,6 +54,7 @@ def main():
         time.sleep(dt / a.rapidez)
         if puente.tomar_reinicio():                    # botón "reiniciar_vuelta": de vuelta antes de D1
             tr.reiniciar_vuelta(t)
+            ev.reiniciar_vuelta()
             X, Y, TH = -0.45, 0.03, math.radians(3)
             print('  [tablero] vuelta reiniciada')
         if not puente.puede_moverse():
@@ -78,6 +84,7 @@ def main():
         X += v * dt * math.cos(TH); Y += v * dt * math.sin(TH); TH = tramo.norm(TH + w * dt)
         ox += 1.02 * v * dt * math.cos(oth); oy += 1.02 * v * dt * math.sin(oth); oth = tramo.norm(oth + w * dt)
         t += dt
+        ev.sensores((ox, oy, oth), v, w, (0.0, 0.0, 9.8, 0.0, 0.0, w), BATERIA_SIM)
         puente.telemetria(pose={'x': round(ox, 3), 'y': round(oy, 3), 'th': round(oth, 3)}, velocidad=round(v, 3),
                           vuelta=tr.vuelta_n, estado=tr.estado, dock=tr.dock, pieza=tr.pieza,
                           bateria=BATERIA_SIM, pit=tr.ultimo_pit())
@@ -87,6 +94,8 @@ def main():
     print(f'\n{tr.estado} {tr.motivo} | vueltas iniciadas {tr.vuelta_n} | pieza a bordo {tr.pieza}')
     for linea in tr.pit.resumen():
         print(linea)
+    ev.cerrar()
+    print(f'Evidencia en {ev.carpeta}/')
     time.sleep(0.5)
     puente.cerrar()
 
