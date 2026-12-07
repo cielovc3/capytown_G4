@@ -33,6 +33,42 @@ MAX_GIRO_BASE_DEG = 8.0  # corrección máxima de la base (J1) para la cuna
 TOL_PASO_DEG = 3.0     # puntos de paso (estirado / arriba): basta pasar cerca, no esperar a clavarlo
 
 
+# Modelo plano del JetCobot (hombro J2 + codo J3), ajustado el 07/12 con 6 puntos enseñados
+# (error medio 7 mm): r = R0 + L2 sin(t2) + L3 sin(t2+t3), z = Z0 + L2 cos(t2) + L3 cos(t2+t3),
+# con t2 = -J2 + O2, t3 = -J3 + O3. Solo se usa para mover la pinza unos mm en línea recta.
+L2_MM, L3_MM, O2_DEG, O3_DEG = 109.9, 93.5, 5.5, 2.4
+
+
+def mover_radial(ang, dr_mm):
+    """Ángulos que llevan la pinza dr_mm más lejos (+) o más cerca (-) de la base, a la misma
+    altura y con la misma inclinación (J4 compensa lo que giran J2 y J3)."""
+    q = list(ang)
+    obj_r = obj_z = None
+    for _ in range(12):                                   # Newton en 2D con pasos de a lo más 5°
+        t2, t3 = math.radians(-q[1] + O2_DEG), math.radians(-q[2] + O3_DEG)
+        r = L2_MM * math.sin(t2) + L3_MM * math.sin(t2 + t3)
+        z = L2_MM * math.cos(t2) + L3_MM * math.cos(t2 + t3)
+        if obj_r is None:
+            obj_r, obj_z = r + dr_mm, z
+        a, b = L2_MM * math.cos(t2) + L3_MM * math.cos(t2 + t3), L3_MM * math.cos(t2 + t3)
+        c, d = -L2_MM * math.sin(t2) - L3_MM * math.sin(t2 + t3), -L3_MM * math.sin(t2 + t3)
+        det = a * d - b * c
+        if abs(det) < 1e-6:
+            return list(ang)                              # brazo estirado: no se toca
+        er, ez = obj_r - r, obj_z - z
+        if math.hypot(er, ez) < 0.2:
+            break
+        dt2, dt3 = (d * er - b * ez) / det, (-c * er + a * ez) / det
+        k = min(1.0, math.radians(5) / max(abs(dt2), abs(dt3), 1e-9))
+        q[1] -= math.degrees(dt2 * k)
+        q[2] -= math.degrees(dt3 * k)
+    else:
+        print(f'  AVISO: no pude mover la pinza {dr_mm:+.0f} mm en radial (brazo casi estirado); sigo sin moverla')
+        return list(ang)
+    q[3] = ang[3] - ((q[1] - ang[1]) + (q[2] - ang[2]))  # J2+J3+J4 constante: pinza igual de vertical
+    return q
+
+
 def normalizar_cm(datos):
     """07/12: varias cunas se enseñaron con la pose en CENTÍMETROS (1.7 en vez de 0.017).
     Si dx o dy pasan de 0,3 m se toman como cm: se pasan a metros y se recalcula la cuna nominal.
@@ -94,8 +130,9 @@ class EstrategiaDeCambio:
         self.cal = self.p.get('calibracion', {'phi_deg': 0.0, 'signo_giro': 1})
         normalizar_cm(self.p)
         self.ajuste = float(self.cal.get('ajuste_base_deg', AJUSTE_BASE_DEG))   # propio de cada brazo
-        if self.ajuste:
-            print(f'  E{estacion}: ajuste de la base en la cuna {self.ajuste:+.1f}°')
+        self.radial = float(self.cal.get('ajuste_radial_mm', 0.0))             # propio de cada brazo
+        if self.ajuste or self.radial:
+            print(f'  E{estacion}: ajuste en la cuna: base {self.ajuste:+.1f}°, radial {self.radial:+.0f} mm')
         self.i_almacen = 0          # siguiente pieza del almacén (bandeja con varias)
         self.i_deposito = 0
         self.pendiente_deposito = False   # E4: pieza en la pinza aún por depositar
@@ -195,6 +232,10 @@ class EstrategiaDeCambio:
         ang_a[0] += d1 + self.ajuste
         if arr_a:
             arr_a[0] += d1 + self.ajuste
+        if self.radial:                                   # acerca (-) o aleja (+) la pinza del brazo
+            ang_a = mover_radial(ang_a, self.radial)
+            if arr_a:
+                arr_a = mover_radial(arr_a, self.radial)
         print(f'  cuna: base {d1:+.1f}° (radial {math.hypot(*obj[:2]) - math.hypot(*ref[:2]):+.0f} mm sin corregir)'
               + ('' if arr_a else '  [sin cuna_arriba: al salir puede arrastrar el cubo]'))
         return ang_a, arr_a
