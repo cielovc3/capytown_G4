@@ -16,13 +16,26 @@ El Yahboom MicroROS-Pi5 recorre el circuito en sentido antihorario. Al llegar a 
 
 En la laptop, el puerto 8080 queda disponible para el tablero del juez. En el Pi5, el tablero de G4 usa el puerto 8080 por defecto.
 
+### Controles del tablero
+
+El carrito recibe por MQTT las órdenes del [tablero de G4](scripts/granprix/tablero_pits.py). [El puente MQTT](scripts/granprix/puente_mqtt.py) y [el controlador de tramos](scripts/granprix/tramo.py) ejecutan estas acciones:
+
+| Botón | Efecto en el carrito |
+|---|---|
+| **E-STOP** | Detiene el carrito y mantiene activa la parada. |
+| **Reset** | Libera el E-STOP y deja al carrito quieto hasta pulsar **Iniciar**. |
+| **Reiniciar vuelta** | Descarta la vuelta en curso y deja el carrito quieto. El operador lo recoloca antes de D1 y pulsa **Iniciar**. |
+| **Iniciar** | Habilita la marcha cuando Race Control autoriza al equipo. La largada está exenta del conteo de intervenciones. |
+
 ## Sensores, odometría y montaje
 
 | Entrada | Uso en el carrito |
 |---|---|
 | Encoders y odometría de ruedas | El controlador recibe la pose por /odom para seguir el desplazamiento entre docks. |
 | IMU | El giroscopio aporta la velocidad angular durante el giro mediante /imu. |
-| Cámara y AprilTags | La cámara detecta el tag de la estación. El controlador recibe la pose relativa por /tag/dock para corregir el acople. |
+| Cámara y AprilTags | La cámara detecta el tag de la estación. El controlador recibe la pose relativa por `/tag/dock` para corregir el acople. |
+| LiDAR | Sin uso en el GranPrix de G4. |
+| Lectura de batería | El carrito busca el tópico de voltaje para mostrarlo en el tablero y registrarlo en `sensores.csv` cuando hay una lectura disponible. |
 
 **Odometría visual opcional:** el controlador revisado utiliza los AprilTags en el dock. No implementa estimación de movimiento entre fotogramas para mantener el rumbo en las rectas.
 
@@ -37,7 +50,11 @@ En la laptop, el puerto 8080 queda disponible para el tablero del juez. En el Pi
 | E3 | Retira B y carga C | C, azul |
 | E4 | Descarga C | Plataforma vacía |
 
-El programa de estación selecciona el rol por número. Los puntos enseñados determinan dónde recoger cada pieza del almacén o de la plataforma y dónde depositarla. El equipo reportó pruebas con un brazo y un tramo. La validación física conjunta de las cuatro estaciones queda pendiente.
+El programa de estación selecciona el rol por número. Los puntos enseñados determinan dónde recoger cada pieza del almacén o de la plataforma y dónde depositarla.
+
+**Pruebas del 4 de diciembre de 2026.** El equipo reportó pruebas por MQTT con un brazo real para los roles **E1, E2 y E4**. En E1, la estación confirmó la carga de A y registró **8,85 s de cambio**. El carrito guardó **8,95 s en `t_pit_s`** para esa corrida. Queda pendiente la primera vuelta física con las cuatro estaciones integradas. [Resultado MQTT de E1](evidencias/2026-12-04/mensajes_20261128_140026.csv#L160) · [Registro del pit](evidencias/2026-12-04/pits_20261128_140026.csv#L2)
+
+Para instalar y arrancar cada estación en su Jetson, seguir la [guía de los cuatro brazos](estacion/GUIA_4_BRAZOS.md). El [script de despliegue](estacion/deploy.sh) comprueba los puntos enseñados del rol, prepara el puerto del brazo y arranca el cliente MQTT de esa estación.
 
 ## Prueba sin hardware en Windows PowerShell
 
@@ -51,11 +68,32 @@ Con el entorno de pruebas instalado (amqtt, pc-race y paho-mqtt), abrir cinco te
 
 Abrir http://127.0.0.1:8080 para incluir al equipo 4 en la tanda y dar la largada en Race Control. Abrir http://127.0.0.1:8081 para observar el tablero de G4. El equipo confirmó previamente la prueba de dos vueltas con el simulador.
 
-## Pendientes de la tanda oficial
+## Ejecución con el carrito real
+
+La secuencia de arranque comprende el entorno ROS 2 y la odometría del Pi5, el nodo de cámara, el controlador de tramos con MQTT, el tablero y las estaciones reales. **Revisión del lunes.** Tras completar la primera vuelta conjunta, registrar aquí los comandos exactos que se usaron en el laboratorio, el orden de arranque, la IP del broker y los parámetros efectivos del carrito.
+
+## Revisión del lunes y cierre de la tanda
 
 - Medir la altura de apoyo de la pieza y verificar el desplazamiento lateral de la plataforma. Confirmar la IP asignada y abrir el tablero desde otra computadora de la red de carrera.
-- Completar un ensayo con las cuatro estaciones. Verificar la carga en E1, ambos intercambios y la descarga en E4. Registrar el resultado de cada operación.
-- Después de la tanda, agregar los registros oficiales y actualizar el informe con los tiempos, las vueltas válidas, los reintentos, las intervenciones y el análisis de los pits.
+- Validar los controles del tablero en el carrito real y completar una vuelta conjunta con E1 a E4, incluido el retorno de E4 a E1. Verificar E3 y probar el despliegue con los puntos enseñados de cada brazo.
+- Verificar la carpeta de registros de la primera vuelta física y guardar el video y el bag. Después de la tanda, agregar los registros oficiales y actualizar el informe con los tiempos, las vueltas válidas, los reintentos, las intervenciones y el análisis de los pits.
+
+## Predicción previa a la tanda
+
+**Elaboración** · 6 de diciembre de 2026, 20:32:51 (Lima, UTC−05:00)
+
+**Responsable del registro** · Daniela, equipo G4
+
+| Indicador | Predicción |
+|---|---|
+| Tiempo medio por vuelta | **119 s (1 min 59 s)** |
+| Reintentos totales en cuatro vueltas | **3 reintentos estimados** |
+
+Se usó el simulador del reto con cuatro vueltas y la estrategia de pit con reset y recalibración. Su tabla comparativa informa 119 s por vuelta y 21 % de llegadas fuera de tolerancia. Con un reintento por cada llegada de ese tipo, 16 paradas × 0,21 ≈ 3,36 reintentos esperados. El pronóstico se redondea a 3.
+
+[Hoja de predicciones de G4](prediccion_granprix_G4.pdf) · [Simulador del reto](https://claude.ai/artifact/GcNeqope3A6rD2HLU4tqm6#simulador)
+
+Publicar la hoja fechada junto a este README antes de iniciar la tanda.
 
 ## Código y evidencias
 
@@ -63,7 +101,8 @@ Abrir http://127.0.0.1:8080 para incluir al equipo 4 en la tanda y dar la largad
 - `scripts/granprix/puente_mqtt.py` conecta el carrito con el broker. `scripts/granprix/tablero_pits.py` sirve el tablero web.
 - `estacion/estacion_mqtt.py` atiende las solicitudes. `estacion/ensenar_puntos.py` permite enseñar las posiciones del brazo.
 - `evidencias/2026-12-04/` contiene registros preliminares de pits y mensajes MQTT y puntos enseñados de E1, E2 y E4.
-- La evidencia de la tanda oficial comprende un video por vuelta, el bag completo y los CSV de sensores, vueltas, pits, intervenciones y mensajes.
+- [`evidencias.py`](scripts/granprix/evidencias.py) organiza la salida del carrito en `csv/tanda_<fecha>/`. Allí quedan `sensores.csv`, `vueltas.csv`, `pits.csv`, `intervenciones.csv`, `mensajes.csv` y el registro adicional `tramo.csv`.
+- La evidencia oficial comprende también un video por vuelta y el bag completo. El carrito publica `/pit/medicion` y `/pit/calibracion` para el bag.
 
 [Repositorio de G4](https://github.com/cielovc3/capytown_G4/tree/fase1-calibracion) · [Race Control y contrato MQTT del curso](https://github.com/codeplai/GranPrix) · [Consigna del reto](https://claude.ai/artifact/GcNeqope3A6rD2HLU4tqm6#reto)
 
