@@ -63,6 +63,9 @@ def leer_pose(etiqueta):
         t = input('    dx dy dth = ').replace(',', ' ').split()
         try:
             dx, dy, dth = (float(v) for v in t)
+            if abs(dx) > 0.3 or abs(dy) > 0.3:      # 07/12: se escribió en cm (p. ej. 1.7 en vez de 0.017)
+                dx, dy = dx / 100.0, dy / 100.0
+                print(f'    (parecían centímetros: uso dx={dx:.3f} m, dy={dy:.3f} m)')
             return dx, dy, dth
         except ValueError:
             print('    escribe 3 números separados por espacio')

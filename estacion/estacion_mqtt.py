@@ -154,7 +154,7 @@ def main():
     rol = a.rol or a.estacion
     e = EstrategiaDeCambio(brazo, rol, puntos, velocidad=a.velocidad)
     est = EstacionMQTT(a.estacion, e, a.broker, a.puerto)
-    if rol != a.estacion:
+    if a.rol:                       # --rol fuerza la pieza que "trae" (pruebas sin vuelta completa)
         est.forzar, est.pieza_forzada = True, TRAE[rol]
         print(f'[E{a.estacion}] PRUEBA: hace de E{rol} (supone que el carrito trae {TRAE[rol]})')
     est.atender()

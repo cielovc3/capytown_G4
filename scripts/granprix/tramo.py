@@ -513,6 +513,8 @@ def main():
 
     def on_tag(m):
         d = list(m.data)
+        if int(d[0]) != tr.dock:                 # 07/12: otro tag a la vista (otra pista): se ignora
+            return
         st['tag'] = (d[0], d[1], d[2], d[3], d[4], d[6]) if len(d) >= 7 else tuple(d[:4])
 
     def loop():

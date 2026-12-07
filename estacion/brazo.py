@@ -36,7 +36,7 @@ class Brazo:
         print(f'Brazo en {puerto}')
         ocupado = subprocess.run(['fuser', puerto], capture_output=True, text=True).stdout.strip()
         if ocupado:
-            raise FalloBrazo(f'{puerto} lo usa el PID {ocupado}: corre ~/apagar_todo.sh, '
+            raise FalloBrazo(f'{puerto} lo usa el PID {ocupado}: corre bash ~/capytown_G4/estacion/apagar_todo.sh, '
                              'cierra los notebooks de Jupyter y sudo systemctl stop yahboom_app.service')
         from pymycobot.mycobot import MyCobot
         self.mc = MyCobot(puerto, baudios)

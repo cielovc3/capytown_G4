@@ -76,11 +76,14 @@ class CamaraApriltag(Node):
         if not medidas:
             return
         self.n_vistos += 1
-        i, rvec, tvec, _ = min(medidas, key=lambda m: float(m[2].reshape(3)[2]))   # el tag mas cercano
-        dx, dy, dth, z = pose_en_dock(rvec, tvec, self.c_f, self.z_dock, self.yaw_cam)
         now = self.get_clock().now()
-        x_cam = float(tvec.reshape(3)[0])   # tag a la derecha (+) de la camara [m]: preciso aun lejos
-        self.pub_dock.publish(Float32MultiArray(data=[float(i), dx, dy, dth, z, now.nanoseconds * 1e-9, x_cam]))
+        # 07/12: se publican TODOS los tags vistos (el mas cercano al final). Antes solo el mas
+        # cercano: si otro tag (de otra pista) quedaba mas cerca, el del dock nunca llegaba.
+        # tramo.py se queda solo con el ID de su dock.
+        for i, rvec, tvec, _ in sorted(medidas, key=lambda m: -float(m[2].reshape(3)[2])):
+            dx, dy, dth, z = pose_en_dock(rvec, tvec, self.c_f, self.z_dock, self.yaw_cam)
+            x_cam = float(tvec.reshape(3)[0])   # tag a la derecha (+) de la camara [m]: preciso aun lejos
+            self.pub_dock.publish(Float32MultiArray(data=[float(i), dx, dy, dth, z, now.nanoseconds * 1e-9, x_cam]))
         R, _ = cv2.Rodrigues(rvec)
         qw = math.sqrt(max(0.0, 1.0 + R[0, 0] + R[1, 1] + R[2, 2])) / 2.0
         ps = PoseStamped()

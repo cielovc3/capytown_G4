@@ -33,6 +33,34 @@ MAX_GIRO_BASE_DEG = 8.0  # corrección máxima de la base (J1) para la cuna
 TOL_PASO_DEG = 3.0     # puntos de paso (estirado / arriba): basta pasar cerca, no esperar a clavarlo
 
 
+def normalizar_cm(datos):
+    """07/12: varias cunas se enseñaron con la pose en CENTÍMETROS (1.7 en vez de 0.017).
+    Si dx o dy pasan de 0,3 m se toman como cm: se pasan a metros y se recalcula la cuna nominal.
+    Devuelve True si cambió algo (para guardarlo)."""
+    from geometria import desplazamiento_brazo
+    p = datos.get('puntos', {})
+    cambio = False
+    cu = p.get('cuna')
+    if cu and cu.get('pose1') and cu.get('coords_pose1'):
+        dx, dy, dth = cu['pose1']
+        if abs(dx) > 0.3 or abs(dy) > 0.3:
+            dx, dy = dx / 100.0, dy / 100.0
+            cal = datos.get('calibracion') or {'phi_deg': 0.0, 'signo_giro': 1}
+            ax, ay = desplazamiento_brazo(dx, dy, dth, cal.get('phi_deg', 0.0))
+            c = list(cu['coords_pose1'])
+            c[0] -= ax
+            c[1] -= ay
+            c[5] -= cal.get('signo_giro', 1) * dth
+            cu['pose1'], cu['coords'] = [dx, dy, dth], c
+            print(f'  AVISO: la cuna se enseñó con la pose en cm; corregida a metros {cu["pose1"]}')
+            cambio = True
+    b = p.get('cuna_b')
+    if b and b.get('pose') and (abs(b['pose'][0]) > 0.3 or abs(b['pose'][1]) > 0.3):
+        b['pose'] = [b['pose'][0] / 100.0, b['pose'][1] / 100.0, b['pose'][2]]
+        cambio = True
+    return cambio
+
+
 @dataclass
 class ResultadoCambio:
     ok: bool
@@ -64,6 +92,10 @@ class EstrategiaDeCambio:
             with open(ruta, encoding='utf-8') as f:
                 self.p = json.load(f)
         self.cal = self.p.get('calibracion', {'phi_deg': 0.0, 'signo_giro': 1})
+        normalizar_cm(self.p)
+        self.ajuste = float(self.cal.get('ajuste_base_deg', AJUSTE_BASE_DEG))   # propio de cada brazo
+        if self.ajuste:
+            print(f'  E{estacion}: ajuste de la base en la cuna {self.ajuste:+.1f}°')
         self.i_almacen = 0          # siguiente pieza del almacén (bandeja con varias)
         self.i_deposito = 0
         self.pendiente_deposito = False   # E4: pieza en la pinza aún por depositar
@@ -160,9 +192,9 @@ class EstrategiaDeCambio:
         d1 = math.degrees(math.atan2(obj[1], obj[0]) - math.atan2(ref[1], ref[0]))
         d1 = (d1 + 180) % 360 - 180
         d1 = max(-MAX_GIRO_BASE_DEG, min(MAX_GIRO_BASE_DEG, d1))
-        ang_a[0] += d1 + AJUSTE_BASE_DEG
+        ang_a[0] += d1 + self.ajuste
         if arr_a:
-            arr_a[0] += d1 + AJUSTE_BASE_DEG
+            arr_a[0] += d1 + self.ajuste
         print(f'  cuna: base {d1:+.1f}° (radial {math.hypot(*obj[:2]) - math.hypot(*ref[:2]):+.0f} mm sin corregir)'
               + ('' if arr_a else '  [sin cuna_arriba: al salir puede arrastrar el cubo]'))
         return ang_a, arr_a
