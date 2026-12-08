@@ -39,9 +39,9 @@ TOL_PASO_DEG = 3.0     # puntos de paso (estirado / arriba): basta pasar cerca, 
 L2_MM, L3_MM, O2_DEG, O3_DEG = 109.9, 93.5, 5.5, 2.4
 
 
-def mover_radial(ang, dr_mm):
-    """Ángulos que llevan la pinza dr_mm más lejos (+) o más cerca (-) de la base, a la misma
-    altura y con la misma inclinación (J4 compensa lo que giran J2 y J3)."""
+def mover_radial(ang, dr_mm, dz_mm=0.0, avisar=True):
+    """Ángulos que llevan la pinza dr_mm más lejos (+) o más cerca (-) de la base y dz_mm más
+    arriba (+) o más abajo (-), con la misma inclinación (J4 compensa lo que giran J2 y J3)."""
     q = list(ang)
     obj_r = obj_z = None
     for _ in range(12):                                   # Newton en 2D con pasos de a lo más 5°
@@ -49,7 +49,7 @@ def mover_radial(ang, dr_mm):
         r = L2_MM * math.sin(t2) + L3_MM * math.sin(t2 + t3)
         z = L2_MM * math.cos(t2) + L3_MM * math.cos(t2 + t3)
         if obj_r is None:
-            obj_r, obj_z = r + dr_mm, z
+            obj_r, obj_z = r + dr_mm, z + dz_mm
         a, b = L2_MM * math.cos(t2) + L3_MM * math.cos(t2 + t3), L3_MM * math.cos(t2 + t3)
         c, d = -L2_MM * math.sin(t2) - L3_MM * math.sin(t2 + t3), -L3_MM * math.sin(t2 + t3)
         det = a * d - b * c
@@ -63,7 +63,8 @@ def mover_radial(ang, dr_mm):
         q[1] -= math.degrees(dt2 * k)
         q[2] -= math.degrees(dt3 * k)
     else:
-        print(f'  AVISO: no pude mover la pinza {dr_mm:+.0f} mm en radial (brazo casi estirado); sigo sin moverla')
+        if avisar:
+            print(f'  AVISO: no pude mover la pinza (radial {dr_mm:+.0f} mm, altura {dz_mm:+.0f} mm); sigo sin moverla')
         return list(ang)
     q[3] = ang[3] - ((q[1] - ang[1]) + (q[2] - ang[2]))  # J2+J3+J4 constante: pinza igual de vertical
     return q
@@ -131,8 +132,10 @@ class EstrategiaDeCambio:
         normalizar_cm(self.p)
         self.ajuste = float(self.cal.get('ajuste_base_deg', AJUSTE_BASE_DEG))   # propio de cada brazo
         self.radial = float(self.cal.get('ajuste_radial_mm', 0.0))             # propio de cada brazo
-        if self.ajuste or self.radial:
-            print(f'  E{estacion}: ajuste en la cuna: base {self.ajuste:+.1f}°, radial {self.radial:+.0f} mm')
+        self.altura = float(self.cal.get('ajuste_altura_mm', 0.0))             # propio de cada brazo
+        if self.ajuste or self.radial or self.altura:
+            print(f'  E{estacion}: ajuste en la cuna: base {self.ajuste:+.1f}°, radial {self.radial:+.0f} mm, '
+                  f'altura {self.altura:+.0f} mm')
         self.i_almacen = 0          # siguiente pieza del almacén (bandeja con varias)
         self.i_deposito = 0
         self.pendiente_deposito = False   # E4: pieza en la pinza aún por depositar
@@ -232,10 +235,10 @@ class EstrategiaDeCambio:
         ang_a[0] += d1 + self.ajuste
         if arr_a:
             arr_a[0] += d1 + self.ajuste
-        if self.radial:                                   # acerca (-) o aleja (+) la pinza del brazo
-            ang_a = mover_radial(ang_a, self.radial)
+        if self.radial or self.altura:                    # aleja (+)/acerca (-) y sube (+)/baja (-) la pinza
+            ang_a = mover_radial(ang_a, self.radial, self.altura)
             if arr_a:
-                arr_a = mover_radial(arr_a, self.radial)
+                arr_a = mover_radial(arr_a, self.radial, self.altura, avisar=False)  # si no llega, baja desde el mismo sitio
         print(f'  cuna: base {d1:+.1f}° (radial {math.hypot(*obj[:2]) - math.hypot(*ref[:2]):+.0f} mm sin corregir)'
               + ('' if arr_a else '  [sin cuna_arriba: al salir puede arrastrar el cubo]'))
         return ang_a, arr_a

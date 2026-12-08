@@ -5,6 +5,7 @@
     python3 diagnostico.py 3 --ajuste 1.5    # gira la base 1,5° en la cuna (de lado a lado, ~4 mm/°;
                                              # el signo depende del brazo: probar y mirar)
     python3 diagnostico.py 2 --radial 8      # pinza 8 mm más lejos del brazo (- = más cerca)
+    python3 diagnostico.py 3 --altura 10     # pinza 10 mm más ARRIBA en la cuna (- = más abajo)
 
 El ajuste se guarda en puntos_E<n>.json (calibracion.ajuste_base_deg): es propio de cada brazo
 y no cambia el código. Si la cuna se enseñó con la pose en cm, la corrige a metros y la guarda.
@@ -23,6 +24,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('estacion', type=int, choices=[1, 2, 3, 4])
     ap.add_argument('--ajuste', type=float, default=None, help='grados de la base en la cuna (gira de lado a lado)')
+    ap.add_argument('--altura', type=float, default=None, help='mm en la cuna: + más arriba, - más abajo')
     ap.add_argument('--radial', type=float, default=None, help='mm en la cuna: + lejos del brazo, - hacia el brazo')
     a = ap.parse_args()
     n = a.estacion
@@ -35,6 +37,10 @@ def main():
     if a.ajuste is not None:
         d.setdefault('calibracion', {'phi_deg': 2.79, 'escala': 0.947, 'signo_giro': 1})
         d['calibracion']['ajuste_base_deg'] = a.ajuste
+        cambio = True
+    if a.altura is not None:
+        d.setdefault('calibracion', {'phi_deg': 2.79, 'escala': 0.947, 'signo_giro': 1})
+        d['calibracion']['ajuste_altura_mm'] = a.altura
         cambio = True
     if a.radial is not None:
         d.setdefault('calibracion', {'phi_deg': 2.79, 'escala': 0.947, 'signo_giro': 1})
@@ -52,6 +58,10 @@ def main():
     print('2.a muestra cuna :', 'sí' if 'cuna_b' in p else 'no')
     print('ajuste de la base:', cal.get('ajuste_base_deg', 0.0), '°  (de lado a lado)')
     print('ajuste radial    :', cal.get('ajuste_radial_mm', 0.0), 'mm (+ lejos del brazo, - hacia el brazo)')
+    print('ajuste de altura :', cal.get('ajuste_altura_mm', 0.0), 'mm (+ más arriba, - más abajo)')
+    cu = d.get('puntos', {}).get('cuna', {})
+    if cu.get('angulos'):
+        print('ángulos de la cuna:', cu['angulos'])
     for nombre in ('almacen', 'deposito'):
         if nombre in p:
             j1 = [round(x['angulos'][0]) for x in p[nombre] if x.get('angulos')]
