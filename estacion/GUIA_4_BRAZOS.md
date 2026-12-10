@@ -55,3 +55,24 @@ sobre la cuna.
 
 **Antes de la tanda**, el personal recarga la bandeja: la estación reinicia sola su contador de
 ranuras cada vez que se lanza con `deploy.sh`.
+
+## Ajustes finales de cada brazo (10/12, vuelta completa OK)
+
+Cada brazo guarda sus ajustes en `puntos_E<n>.json` (solo en su Jetson; copia de respaldo en
+`evidencias/2026-12-10/`). Ver o cambiar: `python3 diagnostico.py <n> [--ajuste G] [--radial MM] [--altura MM] [--modo normal|6dof]`.
+
+| Brazo | Jetson | Ajuste (base) | Radial | Altura | Modo |
+|---|---|---|---|---|---|
+| E1 | 172.32.1.15  | −6°  | 0     | 0 | normal (`estrategia.py`) |
+| E2 | 172.32.1.130 | 0°   | 0     | 0 | normal |
+| E3 | 172.32.1.131 | 7.5° | 45 mm | 0 | **6-DOF** (`estrategia_6dof_experimental.py`, sin auto-dy) |
+| E4 | 172.32.1.23  | 0°   | 9 mm  | 0 | normal |
+
+- `--ajuste` gira la base (de lado a lado, ~4 mm por grado). `--radial` acerca (−) o aleja (+) la
+  pinza del brazo. `--altura` sube (+) o baja (−) la pinza.
+- E3 tiene la cuna casi al límite del alcance: el modelo plano de `estrategia.py` no llegaba, por eso
+  usa la cinemática 6-DOF. Con `--modo 6dof` guardado en su JSON, `deploy.sh 3 ...` lo lanza solo
+  (`modo 6-DOF` en la salida). En E3 no pasar de `--radial 45`: más allá el codo queda estirado.
+- **Auto-dy queda apagado**: el 10/12 restó 18.5 mm en vez de sumarlos (signo por revisar).
+- La IP del broker es la de la PC en la red de ESAN (`ipconfig`, adaptador Ethernet); cambia entre
+  días (172.51.1.8 el 07/12, 172.51.1.6 el 10/12).
