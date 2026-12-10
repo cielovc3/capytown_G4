@@ -77,7 +77,14 @@ echo "   puntos E$ROL, paho y pymycobot OK"
 echo "== 4/4 Arranque: E$ROL, broker $BROKER, velocidad $VEL"
 LOG="$LOGS/E${ROL}_$(date +%Y%m%d_%H%M%S).log"
 cd "$AQUI" || exit 1
-nohup python3 -u estacion_mqtt.py --estacion "$ROL" --broker "$BROKER" --velocidad "$VEL" \
+# 10/12: un brazo marcado con calibracion.usar_6dof (diagnostico.py N --modo 6dof) corre la
+# estrategia 6-DOF, sin auto-dy. Los demás siguen con estacion_mqtt.py como siempre.
+SCRIPT="estacion_mqtt.py"; EXTRA=""
+if python3 -c "import json,sys; sys.exit(0 if json.load(open('$PUNTOS')).get('calibracion',{}).get('usar_6dof') else 1)" 2>/dev/null; then
+  SCRIPT="estrategia_6dof_experimental.py"; EXTRA="--mqtt --sin_autody"
+  echo "   modo 6-DOF (puntos_E$ROL.json lo pide)"
+fi
+nohup python3 -u $SCRIPT $EXTRA --estacion "$ROL" --broker "$BROKER" --velocidad "$VEL" \
   --puerto_brazo "$PUERTO" > "$LOG" 2>&1 &
 echo $! > "$PIDF"
 sleep 4
