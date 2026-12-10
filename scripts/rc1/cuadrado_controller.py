@@ -29,7 +29,7 @@ Al terminar publica Twist() en cero e imprime el error de cierre.
 """
 import csv
 import math
-
+import time
 import rclpy
 from rclpy.node import Node
 from nav_msgs.msg import Odometry
@@ -60,6 +60,8 @@ class CuadradoController(Node):
             ("turn_w", d.turn_w), ("turn_scale", d.turn_scale),
             ("odom_timeout", 0.5), ("control_rate", 30.0), ("log_csv", ""),
             ("odom_topic", "/odom"),
+            ("giro_modo", d.giro_modo), ("w_giro", d.w_giro), ("w_giro_lento", d.w_giro_lento),
+            ("freno_giro_deg", math.degrees(d.freno_giro)),
         ])
         gp = lambda n: self.get_parameter(n).value
         self.p = Params(
@@ -70,14 +72,18 @@ class CuadradoController(Node):
             i_limit=float(gp("integral_limit")), max_w=float(gp("max_angular")),
             w0=float(gp("w0")), line_offset=float(gp("line_offset")),
             bias_w=float(gp("bias_w")), turn_w=float(gp("turn_w")),
-            turn_scale=float(gp("turn_scale")))
+            turn_scale=float(gp("turn_scale")),
+            giro_modo=gp("giro_modo"), w_giro=float(gp("w_giro")),
+            w_giro_lento=float(gp("w_giro_lento")),
+            freno_giro=math.radians(float(gp("freno_giro_deg"))))
         self.timeout = float(gp("odom_timeout"))
         rate = float(gp("control_rate"))
 
         self.runner = Runner(self.p)
         self.pose = None                      # (x, y, yaw) del ultimo /odom
         self.last_rx = self.get_clock().now()
-        self.last_stamp = self.get_clock().now()
+        self.stamp_prev = None                # hora (s) del /odom anterior, sacada del header
+        self.cmd = Twist()                    # ultimo comando calculado (lo republica el timer)
         self.reported = False
 
         self.csv_file = None
@@ -93,33 +99,35 @@ class CuadradoController(Node):
         self.timer = self.create_timer(1.0 / rate, self.control_loop)
         self.get_logger().info(
             f"cuadrado_controller listo: {self.p.experimento} ({self.p.controlador}) "
-            f"kp={self.p.kp} ki={self.p.ki} kd={self.p.kd}  v={self.p.v} m/s. Esperando /odom...")
-
+            f"kp={self.p.kp} ki={self.p.ki} kd={self.p.kd}  v={self.p.v} m/s | giro={self.p.giro_modo} "
+            f"w_giro={self.p.w_giro} freno={math.degrees(self.p.freno_giro):.1f} deg. Esperando /odom...")
     def on_odom(self, msg):
+        """Llega una pose NUEVA: aqui (y solo aqui) se calcula el PID."""
         p = msg.pose.pose
         self.pose = (p.position.x, p.position.y, yaw_from_quat(p.orientation))
         self.last_rx = self.get_clock().now()
 
-    def control_loop(self):
-        now = self.get_clock().now()
-        dt = (now - self.last_stamp).nanoseconds * 1e-9
-        self.last_stamp = now
+        # dt real entre dos /odom, con la hora del header (no la del timer)
+        stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        if self.stamp_prev is None:
+            self.stamp_prev = stamp
+            return
+        dt = stamp - self.stamp_prev
+        self.stamp_prev = stamp
         if dt <= 0.0:
             return
+        dt = min(max(dt, 0.03), 0.30)   # limita huecos raros (se midieron hasta 0.31 s)
+        self.step(dt)
 
-        # Seguridad: sin odometria reciente => frenar (no repetir la ultima orden)
-        age = (now - self.last_rx).nanoseconds * 1e-9
-        if self.pose is None or age > self.timeout:
-            self.pub.publish(Twist())
-            return
-
+    def step(self, dt):
+        """Un paso del controlador con la pose recien llegada."""
         x, y, yaw = self.pose
         v, w, info = self.runner.update(x, y, yaw, dt)
 
-        cmd = Twist()
-        cmd.linear.x = float(v)
-        cmd.angular.z = float(w)
-        self.pub.publish(cmd)
+        self.cmd = Twist()
+        self.cmd.linear.x = float(v)
+        self.cmd.angular.z = float(w)
+        self.pub.publish(self.cmd)
         self.pub_line.publish(Float32(data=float(info["e_line"])))
         self.pub_yaw.publish(Float32(data=float(info["e_yaw"])))
 
@@ -133,7 +141,16 @@ class CuadradoController(Node):
             self.get_logger().info(
                 f"FIN. error de cierre = {info['closure'] * 100:.1f} cm, "
                 f"yaw acumulado = {math.degrees(info['yaw_total']):.1f} deg, "
-                f"tiempo = {self.runner.t:.1f} s")
+                f"tiempo = {self.runner.t:.1f} s"
+                + (f"  ABORTADO: {info['aborto']}" if info["aborto"] else ""))
+
+    def control_loop(self):
+        """Timer a 30 Hz: ya NO calcula. Solo vigila y republica el ultimo comando."""
+        age = (self.get_clock().now() - self.last_rx).nanoseconds * 1e-9
+        if self.pose is None or age > self.timeout:
+            self.pub.publish(Twist())          # sin odometria reciente => frenar
+            return
+        self.pub.publish(self.cmd)
 
     def close(self):
         if self.csv_file:
@@ -141,17 +158,25 @@ class CuadradoController(Node):
 
 
 def main(args=None):
-    rclpy.init(args=args)
+    # Sin el manejador de Ctrl+C de rclpy: asi el contexto sigue valido y el freno
+    # SI se publica (antes fallaba con "publisher's context is invalid").
+    try:
+        from rclpy.signals import SignalHandlerOptions
+        rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)
+    except (ImportError, TypeError):
+        rclpy.init(args=args)
     node = CuadradoController()
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:
-        pass
+        node.get_logger().info("Ctrl+C: frenando...")
     finally:
-        node.pub.publish(Twist())       # frena al salir
+        for _ in range(10):             # 0.5 s de freno, por si se pierde un mensaje
+            node.pub.publish(Twist())
+            time.sleep(0.05)
         node.close()
         node.destroy_node()
-        rclpy.shutdown()
+        rclpy.try_shutdown()
 
 
 if __name__ == "__main__":

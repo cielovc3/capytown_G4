@@ -1,0 +1,9 @@
+# Calibracion de la camara del carrito (scripts/calibrar_camara.py)
+# 17 fotos, cuadro 24.0 mm, RMS 0.756 px
+ancho: 640
+alto: 480
+fx: 361.3445
+fy: 481.5187
+cx: 317.3855
+cy: 239.1421
+dist: [-0.446799, 0.294647, 0.000497, 0.001198, -0.136876]
