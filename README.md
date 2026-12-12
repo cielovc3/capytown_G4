@@ -140,7 +140,7 @@ El puente de G4 recibe los mandos en `granprix/eq04/comando`. El tablero declara
 
 **Corrección de pose.** En ocho paradas comparables del ensayo preliminar 043310, el error medio de posición bajó de **21,789 a 0,066 cm** y el angular de **2,935° a 0,093°**. [CSV del ensayo](evidencias/2026-12-04/pits_20261128_043310.csv)
 
-Para los tres intentos del cierre, el equipo cuenta con las observaciones del recorrido y los agarres. El cronometraje y el resultado oficial quedan sin registro de Race Control.
+Del cierre quedó el recuento del equipo sobre el recorrido y los intercambios. Los tiempos, reintentos e intervenciones de esos tres intentos quedaron sin registro de tanda. El conteo de vueltas válidas quedó sin acta de Race Control.
 
 ## Predicción previa a la tanda
 
@@ -161,7 +161,7 @@ La hoja quedó publicada en GitHub el 6 de diciembre de 2026 a las 21:12:26 (Lim
 
 ## Archivos de evidencia
 
-`tramo.py` organiza los registros de la corrida en `csv/tanda_<fecha>/`. [Registro de la tanda](scripts/granprix/evidencias.py)
+Los CSV disponibles corresponden a [pruebas preliminares](evidencias/2026-12-04). En una corrida con MQTT, `tramo.py` organiza los archivos de la tabla en `csv/tanda_<fecha>/`. [Registro de la tanda](scripts/granprix/evidencias.py)
 
 | Archivo | Qué contiene |
 |---|---|
@@ -172,7 +172,7 @@ La hoja quedó publicada en GitHub el 6 de diciembre de 2026 a las 21:12:26 (Lim
 | `intervenciones.csv` | Hora, tipo, origen y descripción de cada intervención registrada. |
 | `mensajes.csv` | Tópico, dirección y contenido de los mensajes MQTT enviados y recibidos por el carrito. |
 
-El material de la tanda se complementa con el resultado de Race Control, un video por vuelta y el bag completo. Para el bag, el carrito publica `/pit/medicion` y `/pit/calibracion`. [Evidencia preliminar de G4](evidencias/2026-12-04)
+La evidencia de una tanda se complementa con el resultado de Race Control, el video por vuelta y el rosbag. Para la grabación, el carrito publica `/pit/medicion` y `/pit/calibracion`. **El rosbag de los tres intentos del cierre quedó sin registro disponible.**
 
 [Repositorio de G4](https://github.com/cielovc3/capytown_G4) · [Race Control y contrato MQTT del curso](https://github.com/codeplai/GranPrix) · [Consigna del reto](https://claude.ai/artifact/GcNeqope3A6rD2HLU4tqm6#reto)
 
